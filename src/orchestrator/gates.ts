@@ -99,7 +99,17 @@ export function parseReviewFromText(
   if (!json) {
     // Heuristic: look for ALIGNED / NEEDS_ATTENTION keywords
     const lower = text.toLowerCase();
-    if (lower.includes("aligned") && !lower.includes("needs_attention") && !lower.includes("needs attention")) {
+    // Reject false positives: "not aligned", "unaligned", "non-aligned"
+    const negAligned =
+      /\bnot\s+aligned\b/.test(lower) ||
+      /\bunaligned\b/.test(lower) ||
+      /\bnon[-\s]?aligned\b/.test(lower);
+    if (
+      !negAligned &&
+      /\baligned\b/.test(lower) &&
+      !lower.includes("needs_attention") &&
+      !lower.includes("needs attention")
+    ) {
       return {
         status: "aligned",
         summary: text.slice(0, 500),
@@ -108,7 +118,12 @@ export function parseReviewFromText(
         rawText: text,
       };
     }
-    if (lower.includes("needs_attention") || lower.includes("needs attention") || lower.includes("concern")) {
+    if (
+      negAligned ||
+      lower.includes("needs_attention") ||
+      lower.includes("needs attention") ||
+      lower.includes("concern")
+    ) {
       return {
         status: "needs_attention",
         summary: text.slice(0, 500),

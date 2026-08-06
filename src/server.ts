@@ -8,6 +8,7 @@ import { UniChatStore } from "./store/db.js";
 import {
   executeAlignRun,
   approveAndApply,
+  finalizeSuccessfulApply,
   retryFailedRun,
   resetConversationSessions,
   approveMoreCycles,
@@ -437,6 +438,112 @@ export async function startServer(opts: {
     res.json({ conversation: updated });
   });
 
+  /** Git status for project folder (branch chip). */
+  app.get("/api/git/status", async (req, res) => {
+    try {
+      const folder = String(req.query.folder || "");
+      if (!folder) {
+        res.status(400).json({ error: "folder query required" });
+        return;
+      }
+      const { getGitStatus } = await import("./workspace/git.js");
+      res.json(await getGitStatus(folder));
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
+  app.get("/api/git/branches", async (req, res) => {
+    try {
+      const folder = String(req.query.folder || "");
+      if (!folder) {
+        res.status(400).json({ error: "folder query required" });
+        return;
+      }
+      const { listBranches } = await import("./workspace/git.js");
+      res.json({ branches: await listBranches(folder) });
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
+  app.post("/api/git/create-branch", async (req, res) => {
+    try {
+      const body = req.body as {
+        folder?: string;
+        name?: string;
+        checkout?: boolean;
+        startPoint?: string;
+      };
+      if (!body.folder || !body.name) {
+        res.status(400).json({ error: "folder and name required" });
+        return;
+      }
+      const { createBranch } = await import("./workspace/git.js");
+      const result = await createBranch(body.folder, body.name, {
+        checkout: body.checkout !== false,
+        startPoint: body.startPoint,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
+  app.post("/api/git/checkout", async (req, res) => {
+    try {
+      const body = req.body as {
+        folder?: string;
+        name?: string;
+        force?: boolean;
+      };
+      if (!body.folder || !body.name) {
+        res.status(400).json({ error: "folder and name required" });
+        return;
+      }
+      const { checkoutBranch } = await import("./workspace/git.js");
+      const result = await checkoutBranch(body.folder, body.name, {
+        force: body.force === true,
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
+  app.post("/api/git/sync", async (req, res) => {
+    try {
+      const body = req.body as {
+        folder?: string;
+        fromBranch?: string;
+        strategy?: "merge" | "rebase";
+      };
+      if (!body.folder || !body.fromBranch) {
+        res.status(400).json({ error: "folder and fromBranch required" });
+        return;
+      }
+      const { syncFromBranch } = await import("./workspace/git.js");
+      const result = await syncFromBranch(
+        body.folder,
+        body.fromBranch,
+        body.strategy === "rebase" ? "rebase" : "merge",
+      );
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
   app.get("/api/agent-context", (_req, res) => {
     const settings = loadSettings(opts.dataRoot);
     res.json(buildAgentContext(settings));
@@ -449,10 +556,29 @@ export async function startServer(opts: {
         res.status(404).json({ error: "run not found" });
         return;
       }
+      const epoch = store.getConversationEpoch(run.conversationId);
+      const blobRoot =
+        run.checkpoint?.blobRoot ||
+        epoch?.blobRoot ||
+        (epoch?.workDir ? path.join(epoch.workDir, "blobs") : undefined);
+      const extraBlobRoots = [
+        epoch?.blobRoot,
+        epoch?.workDir ? path.join(epoch.workDir, "blobs") : undefined,
+        run.checkpoint?.blobRoot,
+        run.checkpoint?.workDir
+          ? path.join(run.checkpoint.workDir, "blobs")
+          : undefined,
+      ].filter(Boolean) as string[];
       const diff = await loadDiffForRun(
         opts.dataRoot,
         run.id,
         run.patchBundlePath,
+        {
+          blobRoot,
+          extraBlobRoots,
+          isolationPath: run.isolationPath || run.checkpoint?.isolationPath,
+          destinationRoot: run.destinationRoot,
+        },
       );
       if (!diff) {
         res.status(404).json({ error: "no patch/diff for run" });
@@ -497,6 +623,8 @@ export async function startServer(opts: {
       forceNewSessions?: boolean;
       mode?: ConversationMode;
       ticketId?: string;
+      clarifyFirst?: boolean;
+      reviewPlanWithSecondAgent?: boolean;
     };
     if (!body.folder || !body.prompt) {
       res.status(400).json({ error: "folder and prompt required" });
@@ -665,6 +793,11 @@ export async function startServer(opts: {
             skipReview:
               mode === "fast" || settings.pipeline.skipReviewDefault === true,
             ticketId: body.ticketId,
+            clarifyFirst:
+              body.clarifyFirst ?? settings.pipeline.clarifyFirst === true,
+            reviewPlanWithSecondAgent:
+              body.reviewPlanWithSecondAgent ??
+              settings.pipeline.reviewPlanWithSecondAgent === true,
             onEvent: (ev) => write({ type: "event", event: ev }),
           }),
         );
@@ -722,11 +855,11 @@ export async function startServer(opts: {
         bundlePath: run.patchBundlePath,
       });
       if (result.action === "resumed_commit") {
-        run.state = "completed";
-        run.outcome = "applied";
-        store.updateRun(run);
+        // Full remaining-bundle resume → promote ticket + clear epoch
+        finalizeSuccessfulApply(store, run, { fullBundle: true });
       } else if (result.action === "quarantined") {
         run.state = "quarantined";
+        run.outcome = "quarantined";
         run.error = result.message;
         store.updateRun(run);
       }

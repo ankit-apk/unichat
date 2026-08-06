@@ -149,4 +149,52 @@ describe("journaled apply", () => {
     expect(result.status).toBe("committed");
     expect(readFileSync(path.join(live, "a.txt"), "utf8")).toBe("two");
   });
+
+  it("rejects absolute symlink targets on apply", async () => {
+    const live = mkdtempSync(path.join(tmpdir(), "uc-ap5-live-"));
+    const work = mkdtempSync(path.join(tmpdir(), "uc-ap5-work-"));
+    writeFileSync(path.join(live, "a.txt"), "one");
+
+    const iso = await createIsolation({
+      destinationRoot: live,
+      mode: "include_local",
+      workDir: work,
+    });
+    const bundle = await buildPatchBundle({
+      baseline: iso.baseline,
+      isolationPath: iso.isolationPath,
+      policy: iso.policy,
+      blobStore: iso.blobStore,
+      runId: "r5",
+      roundId: 1,
+    });
+    // Plant an absolute symlink entry (escape)
+    bundle.entries.push({
+      path: "evil-link",
+      before: { present: false },
+      after: {
+        present: true,
+        type: "symlink",
+        mode: 0o777,
+        contentHash: "symlink-abs",
+        symlinkTarget: "/etc/passwd",
+        size: 0,
+      },
+    });
+
+    const result = await applyPatchBundle({
+      bundle,
+      destinationRoot: live,
+      blobStore: iso.blobStore,
+      workDir: work,
+      runId: "r5",
+    });
+
+    expect(result.status).toBe("conflict");
+    const evil = result.journal.entries.find((e) => e.path === "evil-link");
+    expect(evil?.status).toBe("conflict");
+    expect(String(evil?.error ?? "").toLowerCase()).toMatch(
+      /symlink|absolute|escape/,
+    );
+  });
 });

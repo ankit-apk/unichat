@@ -32,4 +32,27 @@ describe("ticket helpers", () => {
     expect(updated.activeTicketId).toBe("t1");
     expect(updated.tickets[0]!.status).toBe("in_progress");
   });
+
+  it("clears activeTicketId when leaving in_progress", () => {
+    const plan = parsePlanFromText(
+      `{"goals":[],"tickets":[{"id":"t1","title":"A","description":"a","status":"queued"}]}`,
+    );
+    const active = markTicket(plan, "t1", "in_progress", "working");
+    expect(active.activeTicketId).toBe("t1");
+    const review = markTicket(active, "t1", "review", "ready");
+    expect(review.activeTicketId).toBeUndefined();
+    expect(review.tickets[0]!.status).toBe("review");
+    const done = markTicket(review, "t1", "done", "Applied");
+    expect(done.activeTicketId).toBeUndefined();
+  });
+
+  it("skips in_progress and review when picking next queued", () => {
+    let plan = parsePlanFromText(
+      `{"goals":[],"tickets":[{"id":"t1","title":"A","description":"a","status":"queued"},{"id":"t2","title":"B","description":"b","status":"queued"}]}`,
+    );
+    plan = markTicket(plan, "t1", "in_progress");
+    expect(nextQueuedTicket(plan)?.id).toBe("t2");
+    plan = markTicket(plan, "t1", "review");
+    expect(nextQueuedTicket(plan)?.id).toBe("t2");
+  });
 });

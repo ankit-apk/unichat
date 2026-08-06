@@ -157,22 +157,17 @@ async function materializeFromHead(
   });
   if (archiveOk) return;
 
-  // Last resort: disposable detached worktree (shares object DB — riskier)
-  try {
-    // isolationPath must not exist for worktree add — clean archive partial
-    if (existsSync(isolationPath)) {
-      await rm(isolationPath, { recursive: true, force: true });
-    }
-    execFileSync(
-      "git",
-      ["-C", destRoot, "worktree", "add", "--detach", isolationPath, head],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-  } catch (e) {
-    throw new Error(
-      `from_head materialize failed: ${e instanceof Error ? e.message : String(e)}`,
-    );
+  // Refuse git worktree fallback: it leaves a gitdir: pointer into the live
+  // object DB, so agent git mutations can affect the user's real repository.
+  // Prefer include_local or fix archive prerequisites (git + tar).
+  if (existsSync(isolationPath)) {
+    await rm(isolationPath, { recursive: true, force: true });
   }
+  throw new Error(
+    `from_head materialize failed: git archive pipe failed for ${head}. ` +
+      `Refusing disposable worktree fallback (would share live .git). ` +
+      `Use baselineMode=include_local or ensure git archive works.`,
+  );
 }
 
 async function materializeIncludeLocal(

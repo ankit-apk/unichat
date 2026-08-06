@@ -23,6 +23,17 @@ describe("gates", () => {
     expect(needsRevision(r)).toBe(true);
   });
 
+  it("does not treat 'not aligned' as aligned", () => {
+    const r = parseReviewFromText(
+      "This change is not aligned with the requirements.",
+      "tree1",
+    );
+    expect(r.status).not.toBe("aligned");
+    expect(r.status === "needs_attention" || r.status === "malformed").toBe(
+      true,
+    );
+  });
+
   it("final verify requires stable hash", () => {
     const review = {
       status: "aligned" as const,

@@ -75,8 +75,42 @@
         <div class="top-copy">
           <p id="conv-meta" class="repo-name">No project selected</p>
           <h2 id="conv-title">New conversation</h2>
+          <div id="live-stage" class="live-stage" hidden aria-live="polite">
+            <span class="live-stage-dot" aria-hidden="true"></span>
+            <span id="live-stage-label">Idle</span>
+            <ol id="live-stage-steps" class="live-stage-steps"></ol>
+          </div>
         </div>
         <div class="actions">
+          <details class="branch-menu" id="branch-menu" hidden>
+            <summary class="branch-chip" id="branch-chip" title="Git branch">
+              <span aria-hidden="true">⎇</span>
+              <span id="branch-name">—</span>
+              <span id="branch-dirty" class="branch-dirty" hidden>●</span>
+            </summary>
+            <div class="branch-popover">
+              <strong>Branch</strong>
+              <p id="branch-status-line" class="muted branch-status-line"></p>
+              <label>Switch to
+                <select id="branch-select"></select>
+              </label>
+              <button type="button" class="secondary compact" id="btn-branch-checkout">Checkout</button>
+              <hr />
+              <label>New branch
+                <input id="branch-new-name" type="text" placeholder="feature/…" autocomplete="off" />
+              </label>
+              <button type="button" class="secondary compact" id="btn-branch-create">Create &amp; checkout</button>
+              <hr />
+              <label>Sync from
+                <input id="branch-sync-from" type="text" placeholder="main" autocomplete="off" />
+              </label>
+              <div class="branch-sync-row">
+                <button type="button" class="ghost compact" id="btn-branch-merge">Merge</button>
+                <button type="button" class="ghost compact" id="btn-branch-rebase">Rebase</button>
+              </div>
+              <p id="branch-action-status" class="muted"></p>
+            </div>
+          </details>
           <span id="conversation-state" class="conversation-state" hidden></span>
           <button id="btn-tickets" class="secondary compact tickets-btn" type="button" hidden>
             Plan <span id="tickets-badge" class="tickets-badge" hidden>0</span>
@@ -127,6 +161,16 @@
             </div>
             <div class="composer-shell">
               <textarea id="prompt" rows="2" placeholder="Ask about the codebase or describe a change…"></textarea>
+              <div class="composer-options" id="composer-options">
+                <label class="check-row compact-check" title="Ask clarifying questions before editing">
+                  <input id="opt-clarify" type="checkbox" />
+                  <span>Clarify first</span>
+                </label>
+                <label class="check-row compact-check" title="Second agent reviews the plan (Plan mode)">
+                  <input id="opt-plan-review" type="checkbox" />
+                  <span>Review plan</span>
+                </label>
+              </div>
               <div class="composer-actions">
                 <label class="mode-label">
                   <span class="sr-only">Intent</span>
@@ -145,33 +189,40 @@
             <p class="isolation-note">Changes stay isolated until you review and apply them.</p>
           </footer>
         </div>
-
-        <aside id="diff-panel" class="diff-panel" hidden aria-label="Review changes">
-          <div class="diff-panel-head">
-            <div>
-              <strong>Review changes</strong>
-              <p class="diff-hint" id="diff-hint">Select the files you want to apply.</p>
-            </div>
-            <button type="button" class="icon-button" id="btn-close-diff" aria-label="Close changes">×</button>
-          </div>
-          <div class="diff-panel-body">
-            <div class="diff-files-column">
-              <button type="button" class="link-button select-all" id="btn-select-all-diff">Select all</button>
-              <div id="diff-file-list" class="diff-file-list"></div>
-            </div>
-            <div class="diff-code-column">
-              <div id="diff-selected-title" class="diff-selected-title">Choose a file</div>
-              <pre id="diff-content" class="diff-content"></pre>
-            </div>
-          </div>
-          <div class="diff-actions">
-            <span class="diff-safety">Nothing touches your project until Apply.</span>
-            <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
-            <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
-          </div>
-        </aside>
       </div>
     </main>
+
+    <!-- Full-screen diff viewer -->
+    <div id="diff-panel" class="diff-modal" hidden aria-label="Review changes" role="dialog" aria-modal="true">
+      <div class="diff-modal-backdrop" id="diff-modal-backdrop"></div>
+      <div class="diff-modal-panel">
+        <div class="diff-panel-head">
+          <div>
+            <strong>Review changes</strong>
+            <p class="diff-hint" id="diff-hint">Select the files you want to apply.</p>
+          </div>
+          <div class="diff-head-actions">
+            <input type="search" id="diff-file-filter" class="diff-file-filter" placeholder="Filter files…" autocomplete="off" />
+            <button type="button" class="icon-button" id="btn-close-diff" aria-label="Close changes">×</button>
+          </div>
+        </div>
+        <div class="diff-panel-body">
+          <div class="diff-files-column">
+            <button type="button" class="link-button select-all" id="btn-select-all-diff">Select all</button>
+            <div id="diff-file-list" class="diff-file-list"></div>
+          </div>
+          <div class="diff-code-column">
+            <div id="diff-selected-title" class="diff-selected-title">Choose a file</div>
+            <pre id="diff-content" class="diff-content" tabindex="0"></pre>
+          </div>
+        </div>
+        <div class="diff-actions">
+          <span class="diff-safety">Nothing touches your project until Apply. Keys: j/k files · esc close</span>
+          <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
+          <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
+        </div>
+      </div>
+    </div>
 
     <!-- SETTINGS VIEW -->
     <main id="view-settings" class="view" hidden>
@@ -257,7 +308,19 @@
               </label>
               <label class="check-row">
                 <input id="set-auto-approve-perms" type="checkbox" />
-                <span>Advanced: auto-approve agent permission prompts (less safe)</span>
+                <span><strong>Do not ask permissions</strong> — auto-approve agent tool prompts (less safe)</span>
+              </label>
+              <label class="check-row">
+                <input id="set-notification-sounds" type="checkbox" checked />
+                <span>Notification sounds (ready / needs attention / failed)</span>
+              </label>
+              <label class="check-row">
+                <input id="set-clarify-first" type="checkbox" />
+                <span>Clarify first — ask questions when Change/Plan scope is ambiguous</span>
+              </label>
+              <label class="check-row">
+                <input id="set-review-plan" type="checkbox" />
+                <span>Review plan with second agent (Plan mode)</span>
               </label>
             </div>
             <div class="flow-diagram muted">
@@ -294,33 +357,39 @@
     </main>
   </div>
 
-  <!-- Jira-style tickets board modal -->
+  <!-- Spacious tickets surface (board + roadmap tree) -->
   <div id="tickets-modal" class="tickets-modal" hidden>
     <div class="tickets-modal-backdrop" id="tickets-modal-backdrop"></div>
-    <div class="tickets-modal-panel" role="dialog" aria-modal="true" aria-labelledby="tickets-modal-title">
+    <div class="tickets-modal-panel tickets-modal-spacious" role="dialog" aria-modal="true" aria-labelledby="tickets-modal-title">
       <header class="tickets-modal-header">
         <div>
-          <h2 id="tickets-modal-title">Tickets</h2>
+          <h2 id="tickets-modal-title">Plan tickets</h2>
           <p id="ticket-board-summary" class="muted tickets-modal-sub"></p>
         </div>
         <div class="tickets-modal-actions">
+          <div class="tickets-view-tabs" role="tablist">
+            <button type="button" class="tickets-tab active" data-tickets-view="board" role="tab">Board</button>
+            <button type="button" class="tickets-tab" data-tickets-view="tree" role="tab">Roadmap</button>
+          </div>
           <button type="button" class="primary" id="btn-implement-next">Implement next</button>
           <button type="button" class="ghost" id="btn-close-tickets">Close</button>
         </div>
       </header>
 
       <section class="tickets-timeline-wrap">
-        <div class="tickets-timeline-label">Timeline · first → last</div>
+        <div class="tickets-timeline-label">Progress · first → last</div>
         <div id="tickets-timeline" class="tickets-timeline" aria-label="Ticket progress timeline"></div>
         <p id="tickets-now-line" class="tickets-now-line muted"></p>
       </section>
 
-      <section class="tickets-board-body">
+      <p id="plan-review-banner" class="plan-review-banner" hidden></p>
+
+      <section class="tickets-board-body" id="tickets-view-board">
         <div class="tickets-columns-head">
           <span>Board</span>
-          <span class="muted" id="tickets-board-hint">Click a ticket to run it</span>
+          <span class="muted" id="tickets-board-hint">Click a ticket to implement it</span>
         </div>
-        <div id="tickets-columns" class="tickets-columns">
+        <div id="tickets-columns" class="tickets-columns tickets-columns-roomy">
           <div class="tickets-col" data-col="queued">
             <h3>To do</h3>
             <ul class="ticket-list" data-status="queued"></ul>
@@ -342,6 +411,11 @@
             <ul class="ticket-list" data-status="blocked"></ul>
           </div>
         </div>
+      </section>
+
+      <section class="tickets-tree-body" id="tickets-view-tree" hidden>
+        <div class="tickets-tree-legend muted">User goal → tickets (depends-on / yields)</div>
+        <div id="tickets-tree" class="tickets-tree" aria-label="Ticket dependency tree"></div>
       </section>
     </div>
   </div>

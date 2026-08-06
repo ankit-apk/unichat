@@ -187,6 +187,10 @@ export interface PlanTicket {
   owner?: "editor" | "reviewer";
   activity?: string;
   runId?: string;
+  /** Ticket ids this ticket depends on (ordered delivery). */
+  dependsOn?: string[];
+  /** Short “yields / delivers” note for roadmap view. */
+  yields?: string;
 }
 
 export interface ConversationPlan {
@@ -200,6 +204,9 @@ export interface ConversationPlan {
   updatedAt: string;
   /** Ticket currently being implemented (implement mode). */
   activeTicketId?: string;
+  /** Optional second-agent critique of the plan (when reviewPlan enabled). */
+  reviewNotes?: string;
+  reviewFindings?: Finding[];
 }
 
 export interface PipelineSettings {
@@ -214,8 +221,20 @@ export interface PipelineSettings {
   defaultMode: ConversationMode;
   /** When true, Change mode skips second-agent review (was "Fast"). */
   skipReviewDefault?: boolean;
-  /** When true, agent permission prompts are auto-allowed (not recommended). */
+  /**
+   * When true, agent permission prompts are auto-allowed ("Do not ask permissions").
+   * Less safe — tools proceed without dialog.
+   */
   autoApprovePermissions?: boolean;
+  /** Play short notification tones on terminal run states. */
+  notificationSounds?: boolean;
+  /**
+   * When true, ambiguous Change/Plan/Auto requests ask clarifying questions
+   * before editing (unless the prompt already includes clarifications).
+   */
+  clarifyFirst?: boolean;
+  /** When true, Plan mode runs a second-agent RO critique after the plan. */
+  reviewPlanWithSecondAgent?: boolean;
 }
 
 export interface AppSettings {
@@ -347,6 +366,8 @@ export interface TaskContext {
   planGoals?: string[];
   acceptanceNotes?: string;
   lastReviewFeedback?: string;
+  /** User answers from clarify-first turns. */
+  clarifications?: string;
 }
 
 export interface ConversationEpoch {

@@ -112,6 +112,31 @@ export async function applyPatchBundle(opts: {
     };
   }
 
+  // Do not clobber an incomplete prior journal with applied entries
+  if (existsSync(journalPath)) {
+    const prior = await loadJournalFile(journalPath);
+    if (
+      prior &&
+      (prior.status === "in_progress" ||
+        prior.status === "quarantined" ||
+        prior.status === "pending")
+    ) {
+      const appliedCount = prior.entries.filter((e) => e.status === "applied")
+        .length;
+      if (appliedCount > 0) {
+        return {
+          status: "conflict",
+          journal: prior,
+          journalPath,
+          message:
+            `Incomplete apply journal has ${appliedCount} applied path(s) ` +
+            `(status=${prior.status}). Resume with /api/runs/:id/resume-apply ` +
+            `or recover/rollback before a new apply.`,
+        };
+      }
+    }
+  }
+
   const unlock = await acquireLock(dest);
   try {
     const journal = emptyJournal(opts, dest, "pending");
@@ -125,10 +150,12 @@ export async function applyPatchBundle(opts: {
     journal.status = "in_progress";
     await saveJournal(journalPath, journal);
 
-    // Preflight: all paths under dest; before matches live (or force/skip)
+    // Preflight: all paths under dest; before matches live (or force/skip);
+    // reject escaping symlink targets
     for (const entry of journal.entries) {
       try {
         validateEntryPaths(entry, dest);
+        validateSymlinkTarget(entry, dest);
         const live = await liveState(dest, entry.path);
         if (entry.fromPath) {
           const liveSrc = await liveState(dest, entry.fromPath);
@@ -331,6 +358,35 @@ function validateEntryPaths(entry: JournalEntry, dest: string): void {
   }
 }
 
+/**
+ * Symlink targets must resolve inside destination after apply.
+ * Absolute or escaping relative targets (e.g. /etc/passwd, ../../.ssh) are rejected.
+ */
+function validateSymlinkTarget(entry: JournalEntry, dest: string): void {
+  if (!entry.after.present || entry.after.type !== "symlink") return;
+  const target = entry.after.symlinkTarget;
+  if (target == null || target === "") {
+    throw new PathEscapeError(`Missing symlink target for ${entry.path}`);
+  }
+  if (path.isAbsolute(target)) {
+    throw new PathEscapeError(
+      `Absolute symlink target not allowed for ${entry.path}: ${target}`,
+    );
+  }
+  if (target.includes("\0") || target.split(/[/\\]/).includes("..")) {
+    // Still allow ".." only if final resolution stays inside dest
+  }
+  const parent = path.resolve(dest, path.dirname(entry.path));
+  const resolved = path.resolve(parent, target);
+  try {
+    assertInsideRoot(resolved, dest);
+  } catch {
+    throw new PathEscapeError(
+      `Symlink target escapes destination for ${entry.path}: ${target}`,
+    );
+  }
+}
+
 async function liveState(
   dest: string,
   rel: string,
@@ -449,6 +505,7 @@ async function applyOne(
   entry: JournalEntry,
   blobs: BlobStore,
 ): Promise<void> {
+  validateSymlinkTarget(entry, dest);
   // Rename: remove source after writing dest
   if (entry.fromPath && entry.after.present) {
     const fromAbs = path.resolve(dest, entry.fromPath);

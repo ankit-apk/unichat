@@ -22,8 +22,21 @@ let appSettings = null;
 let settingsDirty = false;
 /** Folder for the active chat (conversation root or remembered default). */
 let activeFolder = "";
+/** Last terminal sound key to avoid spam. */
+let lastSoundKey = "";
+let liveStageState = "idle";
+let ticketsViewMode = "board";
+let gitStatusCache = null;
 
 const FOLDER_LS_KEY = "unichat.activeFolder";
+const STAGE_ORDER = [
+  { key: "isolating", label: "Isolate" },
+  { key: "editing", label: "Edit" },
+  { key: "testing", label: "Test" },
+  { key: "reviewing", label: "Review" },
+  { key: "revising", label: "Revise" },
+  { key: "awaiting_approval", label: "Apply" },
+];
 
 /** Fallback agents when API is unavailable (still show Settings → Agents). */
 const BUILTIN_AGENTS_FALLBACK = [
@@ -631,6 +644,7 @@ function setActiveFolder(folder, { persistLocal = true, syncInputs = true } = {}
       : "No project selected";
   }
   updateProjectBarHint();
+  refreshGitStatus();
 }
 
 function updateProjectBarHint() {
@@ -705,11 +719,21 @@ async function loadSettingsIntoForm() {
     $("set-skip-review").checked = !!p.skipReviewDefault;
   if ($("set-auto-approve-perms"))
     $("set-auto-approve-perms").checked = !!p.autoApprovePermissions;
+  if ($("set-notification-sounds"))
+    $("set-notification-sounds").checked = p.notificationSounds !== false;
+  if ($("set-clarify-first"))
+    $("set-clarify-first").checked = !!p.clarifyFirst;
+  if ($("set-review-plan"))
+    $("set-review-plan").checked = !!p.reviewPlanWithSecondAgent;
+  if ($("opt-clarify")) $("opt-clarify").checked = !!p.clarifyFirst;
+  if ($("opt-plan-review"))
+    $("opt-plan-review").checked = !!p.reviewPlanWithSecondAgent;
   if (!currentConversationId && $("chat-mode")) {
     $("chat-mode").value = normalizeMode(p.defaultMode || "auto");
     chatMode = $("chat-mode").value;
   }
   renderAgentContext(null);
+  refreshGitStatus();
 
   // Prefer remembered / conversation folder; fill project bar
   if (!activeFolder) {
@@ -950,6 +974,11 @@ function collectSettingsFromForm() {
       defaultMode: normalizeMode($("set-default-mode")?.value || "auto"),
       skipReviewDefault: !!$("set-skip-review")?.checked,
       autoApprovePermissions: !!$("set-auto-approve-perms")?.checked,
+      notificationSounds: $("set-notification-sounds")
+        ? !!$("set-notification-sounds").checked
+        : true,
+      clarifyFirst: !!$("set-clarify-first")?.checked,
+      reviewPlanWithSecondAgent: !!$("set-review-plan")?.checked,
     },
     agents,
   };
@@ -1086,6 +1115,24 @@ function renderTicketBoard(plan) {
     }
   }
 
+  // Plan review banner
+  const banner = $("plan-review-banner");
+  if (banner) {
+    if (plan.reviewNotes || (plan.reviewFindings && plan.reviewFindings.length)) {
+      banner.hidden = false;
+      const findings = (plan.reviewFindings || [])
+        .slice(0, 4)
+        .map((f) => `• [${f.severity || "info"}] ${f.message}`)
+        .join("\n");
+      banner.textContent =
+        (plan.reviewNotes ? `Second-agent review: ${plan.reviewNotes}` : "Plan review") +
+        (findings ? `\n${findings}` : "");
+    } else {
+      banner.hidden = true;
+      banner.textContent = "";
+    }
+  }
+
   // Jira-style columns
   const statuses = ["queued", "in_progress", "review", "done", "blocked"];
   for (const st of statuses) {
@@ -1102,12 +1149,16 @@ function renderTicketBoard(plan) {
             <span class="ticket-status ${escapeHtml(t.status)}">${escapeHtml(t.status.replace("_", " "))}</span>
           </div>
           ${t.activity ? `<div class="ticket-activity">${escapeHtml(t.activity)}</div>` : ""}
-          ${t.description && t.description !== t.title ? `<div class="ticket-activity">${escapeHtml(t.description.slice(0, 140))}</div>` : ""}
+          ${t.description && t.description !== t.title ? `<div class="ticket-activity">${escapeHtml(t.description.slice(0, 220))}</div>` : ""}
+          ${t.yields ? `<div class="ticket-activity">Yields: ${escapeHtml(t.yields)}</div>` : ""}
           <button type="button" class="ghost subtle" data-run-ticket="${escapeHtml(t.id)}">Run ticket</button>
         </li>`;
       })
       .join("");
   }
+
+  renderTicketsTree(plan);
+  setTicketsView(ticketsViewMode);
 
   document.querySelectorAll("[data-run-ticket]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1118,6 +1169,73 @@ function renderTicketBoard(plan) {
       $("prompt").value = `Implement ticket ${id}`;
       sendPrompt({ ticketId: id, mode: "implement" });
     });
+  });
+}
+
+function renderTicketsTree(plan) {
+  const root = $("tickets-tree");
+  if (!root || !plan) return;
+  const goals = (plan.goals || []).filter(Boolean);
+  const goalText =
+    goals.length > 0
+      ? goals.map((g) => escapeHtml(g)).join(" · ")
+      : escapeHtml((plan.rawText || "").slice(0, 200) || "User request");
+  const byId = new Map(plan.tickets.map((t) => [t.id, t]));
+  const ordered = topologicalTickets(plan.tickets);
+  root.innerHTML =
+    `<div class="tree-root"><strong>Goal</strong><p>${goalText}</p></div>` +
+    ordered
+      .map((t) => {
+        const deps = (t.dependsOn || [])
+          .map((d) => escapeHtml(d))
+          .join(", ");
+        return `<div class="tree-ticket ${escapeHtml(t.status)}">
+          <div class="tree-ticket-head">
+            <span class="tree-ticket-id">${escapeHtml(t.id)}</span>
+            <span class="tree-ticket-title">${escapeHtml(t.title)}</span>
+            <span class="tree-ticket-status">${escapeHtml(t.status.replace("_", " "))}</span>
+          </div>
+          ${t.yields ? `<p class="tree-ticket-yields"><strong>Yields:</strong> ${escapeHtml(t.yields)}</p>` : ""}
+          ${deps ? `<p class="tree-ticket-deps"><strong>Depends on:</strong> ${deps}</p>` : ""}
+          ${t.description ? `<p class="tree-ticket-deps">${escapeHtml(t.description.slice(0, 280))}</p>` : ""}
+          <div class="tree-ticket-actions">
+            <button type="button" class="secondary compact" data-run-ticket="${escapeHtml(t.id)}">Implement</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  void byId;
+}
+
+function topologicalTickets(tickets) {
+  const ids = new Set(tickets.map((t) => t.id));
+  const remaining = [...tickets];
+  const out = [];
+  const seen = new Set();
+  let guard = 0;
+  while (remaining.length && guard++ < 500) {
+    const idx = remaining.findIndex((t) =>
+      (t.dependsOn || []).every((d) => !ids.has(d) || seen.has(d)),
+    );
+    const i = idx >= 0 ? idx : 0;
+    const [t] = remaining.splice(i, 1);
+    out.push(t);
+    seen.add(t.id);
+  }
+  return out;
+}
+
+function setTicketsView(mode) {
+  ticketsViewMode = mode === "tree" ? "tree" : "board";
+  const board = $("tickets-view-board");
+  const tree = $("tickets-view-tree");
+  if (board) board.hidden = ticketsViewMode !== "board";
+  if (tree) tree.hidden = ticketsViewMode !== "tree";
+  document.querySelectorAll("[data-tickets-view]").forEach((btn) => {
+    btn.classList.toggle(
+      "active",
+      btn.getAttribute("data-tickets-view") === ticketsViewMode,
+    );
   });
 }
 
@@ -1143,6 +1261,52 @@ function renderDiffContent(file) {
   pre.innerHTML = html;
 }
 
+function paintDiffFileList(filter = "") {
+  const fileList = $("diff-file-list");
+  if (!fileList || !currentDiff) return;
+  const q = filter.trim().toLowerCase();
+  const files = (currentDiff.files || []).filter(
+    (f) => !q || f.path.toLowerCase().includes(q),
+  );
+  fileList.innerHTML = files
+    .map(
+      (f) =>
+        `<div class="diff-file-row">
+            <input type="checkbox" class="diff-file-check" data-path="${escapeHtml(f.path)}" checked />
+            <button type="button" class="diff-file-btn${f.path === selectedDiffPath ? " active" : ""}" data-path="${escapeHtml(f.path)}"><span class="op ${escapeHtml(f.op)}">${escapeHtml(f.op)}</span>${escapeHtml(f.path)}</button>
+          </div>`,
+    )
+    .join("");
+  fileList.querySelectorAll(".diff-file-btn").forEach((btn) => {
+    btn.addEventListener("click", () => selectDiffFile(btn.getAttribute("data-path")));
+  });
+}
+
+function selectDiffFile(path) {
+  if (!currentDiff || !path) return;
+  selectedDiffPath = path;
+  const fileList = $("diff-file-list");
+  fileList
+    ?.querySelectorAll(".diff-file-btn")
+    .forEach((b) =>
+      b.classList.toggle("active", b.getAttribute("data-path") === path),
+    );
+  const file = currentDiff.files.find((f) => f.path === path);
+  renderDiffContent(file);
+  if ($("diff-selected-title")) {
+    $("diff-selected-title").textContent = file?.path || "Choose a file";
+  }
+  if ($("btn-explain-diff")) $("btn-explain-diff").disabled = !file;
+}
+
+function navigateDiffFile(delta) {
+  if (!currentDiff?.files?.length) return;
+  const paths = currentDiff.files.map((f) => f.path);
+  let i = Math.max(0, paths.indexOf(selectedDiffPath));
+  i = (i + delta + paths.length) % paths.length;
+  selectDiffFile(paths[i]);
+}
+
 async function openDiffForRun(runId) {
   if (!runId) return;
   lastDiffRunId = runId;
@@ -1150,35 +1314,10 @@ async function openDiffForRun(runId) {
     const res = await api(`/api/runs/${runId}/diff`);
     currentDiff = await res.json();
     const panel = $("diff-panel");
-    const fileList = $("diff-file-list");
-    // keep for selective apply
-    if (!panel || !fileList) return;
+    if (!panel) return;
     panel.hidden = false;
+    document.body.style.overflow = "hidden";
     if ($("btn-diff")) $("btn-diff").disabled = false;
-    fileList.innerHTML = (currentDiff.files || [])
-      .map(
-        (f) =>
-          `<div class="diff-file-row">
-            <input type="checkbox" class="diff-file-check" data-path="${escapeHtml(f.path)}" checked />
-            <button type="button" class="diff-file-btn" data-path="${escapeHtml(f.path)}"><span class="op ${escapeHtml(f.op)}">${escapeHtml(f.op)}</span>${escapeHtml(f.path)}</button>
-          </div>`,
-      )
-      .join("");
-    fileList.querySelectorAll(".diff-file-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        fileList
-          .querySelectorAll(".diff-file-btn")
-          .forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        selectedDiffPath = btn.getAttribute("data-path");
-        const file = currentDiff.files.find((f) => f.path === selectedDiffPath);
-        renderDiffContent(file);
-        if ($("diff-selected-title")) {
-          $("diff-selected-title").textContent = file?.path || "Choose a file";
-        }
-        if ($("btn-explain-diff")) $("btn-explain-diff").disabled = !file;
-      });
-    });
     if ($("btn-apply-selected")) {
       $("btn-apply-selected").disabled = !lastAwaitingRunId;
     }
@@ -1187,17 +1326,17 @@ async function openDiffForRun(runId) {
       $("diff-hint").textContent = `${count} ${count === 1 ? "file" : "files"} changed · Select what to apply`;
     }
     const first = currentDiff.files?.[0];
-    if (first) {
-      selectedDiffPath = first.path;
-      const b = fileList.querySelector(".diff-file-btn");
-      if (b) b.classList.add("active");
-      renderDiffContent(first);
-      if ($("diff-selected-title")) $("diff-selected-title").textContent = first.path;
-      if ($("btn-explain-diff")) $("btn-explain-diff").disabled = false;
-    }
+    selectedDiffPath = first?.path || null;
+    paintDiffFileList($("diff-file-filter")?.value || "");
+    if (first) selectDiffFile(first.path);
   } catch (e) {
     $("status").textContent = `Diff: ${e.message || e}`;
   }
+}
+
+function closeDiffViewer() {
+  if ($("diff-panel")) $("diff-panel").hidden = true;
+  document.body.style.overflow = "";
 }
 
 function selectedDiffPaths() {
@@ -1229,7 +1368,8 @@ async function applyRun(paths, force = false) {
       if ($("btn-apply")) $("btn-apply").disabled = true;
       if ($("btn-apply-selected")) $("btn-apply-selected").disabled = true;
       if ($("btn-force-apply")) $("btn-force-apply").disabled = true;
-      if ($("diff-panel")) $("diff-panel").hidden = true;
+      closeDiffViewer();
+      playNotifyTone("done");
     } else if (run.state === "failed" && /conflict/i.test(run.error || "")) {
       lastFailedRunId = run.id;
       lastAwaitingRunId = run.id;
@@ -1527,8 +1667,27 @@ $("chat-mode")?.addEventListener("change", () => {
 $("btn-diff")?.addEventListener("click", () => {
   if (lastDiffRunId) openDiffForRun(lastDiffRunId);
 });
-$("btn-close-diff")?.addEventListener("click", () => {
-  if ($("diff-panel")) $("diff-panel").hidden = true;
+$("btn-close-diff")?.addEventListener("click", () => closeDiffViewer());
+$("diff-modal-backdrop")?.addEventListener("click", () => closeDiffViewer());
+$("diff-file-filter")?.addEventListener("input", (e) => {
+  paintDiffFileList(e.target.value || "");
+});
+document.addEventListener("keydown", (e) => {
+  if ($("diff-panel") && !$("diff-panel").hidden) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeDiffViewer();
+      return;
+    }
+    if (e.key === "j" || e.key === "J") {
+      e.preventDefault();
+      navigateDiffFile(1);
+    }
+    if (e.key === "k" || e.key === "K") {
+      e.preventDefault();
+      navigateDiffFile(-1);
+    }
+  }
 });
 $("btn-explain-diff")?.addEventListener("click", () => {
   if (!selectedDiffPath || !currentDiff) return;
@@ -1646,6 +1805,13 @@ async function sendPrompt(extra = {}) {
         autoApprovePermissions: !!appSettings?.pipeline?.autoApprovePermissions,
         mode: chatMode,
         ticketId: extra.ticketId,
+        clarifyFirst: !!(
+          $("opt-clarify")?.checked ?? appSettings?.pipeline?.clarifyFirst
+        ),
+        reviewPlanWithSecondAgent: !!(
+          $("opt-plan-review")?.checked ??
+          appSettings?.pipeline?.reviewPlanWithSecondAgent
+        ),
       }),
     });
 
@@ -1876,6 +2042,8 @@ async function consumeRunStream(res, root) {
       }
       if (msg.type === "permission" && msg.request) {
         showPermissionModal(msg.request);
+        playNotifyTone("attention");
+        setLiveStage("Waiting for permission", "wait", null);
         $("status").textContent = msg.softExpired
           ? "Still waiting for permission — please Allow or Deny"
           : "Waiting for permission…";
@@ -1896,6 +2064,18 @@ async function consumeRunStream(res, root) {
         }
         if (ev.kind === "ticket_progress" && ev.payload?.plan) {
           renderTicketBoard(ev.payload.plan);
+        }
+        const stageInfo = stageFromEvent(ev);
+        if (stageInfo) {
+          const [label, kind, key] = stageInfo;
+          const agent =
+            ev.payload?.agentName ||
+            (ev.actor === "grok" || ev.actor === "codex" ? ev.actor : "");
+          setLiveStage(
+            agent ? `${label}${agent ? ` · ${agent}` : ""}` : label,
+            kind,
+            key,
+          );
         }
         if (isChatEvent(ev)) appendChatBubble(root, ev);
         else {
@@ -1925,6 +2105,7 @@ async function consumeRunStream(res, root) {
         activeRunId = null;
         if ($("btn-stop")) $("btn-stop").disabled = true;
         $("status").textContent = statusForRun(msg.run);
+        notifyForRun(msg.run);
         if (msg.run?.id) {
           lastDiffRunId = msg.run.id;
           if (msg.run.patchBundlePath || msg.run.checkpoint?.changeCount > 0) {
@@ -2127,21 +2308,269 @@ $("btn-more-cycles") &&
     }
   });
 
+/* —— Live stage progress (#8) —— */
+function setLiveStage(label, kind = "working", activeKey = null) {
+  const el = $("live-stage");
+  const lab = $("live-stage-label");
+  const steps = $("live-stage-steps");
+  if (!el || !lab) return;
+  liveStageState = kind;
+  el.hidden = false;
+  el.className = `live-stage ${kind === "working" ? "" : kind}`.trim();
+  lab.textContent = label;
+  if (steps) {
+    let reached = false;
+    steps.innerHTML = STAGE_ORDER.map((s) => {
+      let cls = "";
+      if (activeKey === s.key) {
+        cls = "active";
+        reached = true;
+      } else if (!reached && activeKey) {
+        const ai = STAGE_ORDER.findIndex((x) => x.key === activeKey);
+        const si = STAGE_ORDER.findIndex((x) => x.key === s.key);
+        if (ai >= 0 && si < ai) cls = "done";
+      }
+      if (
+        activeKey === "awaiting_approval" &&
+        s.key !== "awaiting_approval" &&
+        STAGE_ORDER.findIndex((x) => x.key === s.key) <
+          STAGE_ORDER.findIndex((x) => x.key === "awaiting_approval")
+      ) {
+        cls = "done";
+      }
+      return `<li class="${cls}">${escapeHtml(s.label)}</li>`;
+    }).join("");
+  }
+}
+
+function hideLiveStageIdle() {
+  const el = $("live-stage");
+  if (!el) return;
+  if (!running) {
+    el.className = "live-stage idle";
+    if ($("live-stage-label")) $("live-stage-label").textContent = "Idle";
+  }
+}
+
+function stageFromEvent(ev) {
+  const k = ev?.kind || "";
+  const map = {
+    isolated: ["Isolating workspace", "working", "isolating"],
+    isolation_reused: ["Reusing isolation", "working", "isolating"],
+    edit_start: ["Editing", "working", "editing"],
+    edit_done: ["Edit complete", "working", "editing"],
+    testing: ["Running tests", "working", "testing"],
+    review_start: ["Reviewing", "working", "reviewing"],
+    review_done: ["Review complete", "working", "reviewing"],
+    handoff: ["Agent handoff", "working", "revising"],
+    revising: ["Revising", "working", "revising"],
+    awaiting_approval: ["Ready to apply", "wait", "awaiting_approval"],
+    awaiting_permission: ["Waiting for permission", "wait", null],
+    awaiting_more_cycles: ["Max rounds — continue?", "wait", null],
+    apply_start: ["Applying…", "working", "awaiting_approval"],
+    apply_done: ["Applied", "done", "awaiting_approval"],
+    completed: ["Completed", "done", null],
+    failed: ["Failed", "error", null],
+    cancelled: ["Cancelled", "error", null],
+    quarantined: ["Quarantined", "error", null],
+    clarify: ["Clarifying requirements", "wait", null],
+    plan_ready: ["Plan ready", "done", null],
+    plan_review_start: ["Reviewing plan", "working", "reviewing"],
+    plan_review_done: ["Plan review done", "working", "reviewing"],
+    ticket_progress: ["Ticket progress", "working", "editing"],
+  };
+  if (map[k]) return map[k];
+  if (ev?.summary) return [ev.summary, "working", null];
+  return null;
+}
+
+/* —— Notification tones (#13) —— */
+function playNotifyTone(kind) {
+  if (appSettings?.pipeline?.notificationSounds === false) return;
+  if ($("set-notification-sounds") && !$("set-notification-sounds").checked)
+    return;
+  const key = `${kind}:${Date.now() >> 9}`;
+  if (key === lastSoundKey) return;
+  lastSoundKey = key;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g);
+    g.connect(ctx.destination);
+    const now = ctx.currentTime;
+    // Distinct soft cues
+    if (kind === "ready") {
+      o.frequency.setValueAtTime(523.25, now);
+      o.frequency.setValueAtTime(659.25, now + 0.08);
+    } else if (kind === "attention") {
+      o.frequency.setValueAtTime(440, now);
+      o.frequency.setValueAtTime(440, now + 0.12);
+    } else if (kind === "fail") {
+      o.frequency.setValueAtTime(220, now);
+      o.frequency.linearRampToValueAtTime(160, now + 0.2);
+    } else {
+      o.frequency.setValueAtTime(494, now);
+    }
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    o.start(now);
+    o.stop(now + 0.3);
+    o.onended = () => ctx.close().catch(() => {});
+  } catch {
+    /* ignore audio errors */
+  }
+}
+
+function notifyForRun(run) {
+  if (!run) return;
+  if (run.state === "awaiting_approval" || run.outcome === "changes_ready") {
+    playNotifyTone("ready");
+    setLiveStage("Ready to apply — isolated, not on project yet", "wait", "awaiting_approval");
+  } else if (
+    run.state === "awaiting_permission" ||
+    run.state === "awaiting_more_cycles"
+  ) {
+    playNotifyTone("attention");
+    setLiveStage(statusForRun(run), "wait", null);
+  } else if (
+    run.state === "failed" ||
+    run.state === "quarantined" ||
+    run.outcome === "failed"
+  ) {
+    playNotifyTone("fail");
+    setLiveStage(statusForRun(run), "error", null);
+  } else if (
+    run.outcome === "applied" ||
+    run.outcome === "answered" ||
+    run.outcome === "no_changes" ||
+    run.state === "completed"
+  ) {
+    playNotifyTone("done");
+    setLiveStage(statusForRun(run), "done", null);
+  }
+}
+
+/* —— Git branch chip (#14) —— */
+async function refreshGitStatus() {
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  const menu = $("branch-menu");
+  if (!folder) {
+    if (menu) menu.hidden = true;
+    return;
+  }
+  try {
+    const res = await api(
+      `/api/git/status?folder=${encodeURIComponent(folder)}`,
+    );
+    const st = await res.json();
+    gitStatusCache = st;
+    if (!st.isRepo) {
+      if (menu) menu.hidden = true;
+      return;
+    }
+    if (menu) menu.hidden = false;
+    if ($("branch-name")) $("branch-name").textContent = st.branch || "HEAD";
+    if ($("branch-dirty")) $("branch-dirty").hidden = !st.dirty;
+    if ($("branch-status-line")) {
+      const bits = [
+        st.dirty ? "dirty" : "clean",
+        st.upstream
+          ? `↑${st.ahead || 0} ↓${st.behind || 0} ${st.upstream}`
+          : "no upstream",
+      ];
+      $("branch-status-line").textContent = bits.join(" · ");
+    }
+    const br = await api(
+      `/api/git/branches?folder=${encodeURIComponent(folder)}`,
+    );
+    const data = await br.json();
+    const sel = $("branch-select");
+    if (sel) {
+      sel.innerHTML = (data.branches || [])
+        .filter((b) => !b.remote)
+        .map(
+          (b) =>
+            `<option value="${escapeHtml(b.name)}"${b.current ? " selected" : ""}>${escapeHtml(b.name)}</option>`,
+        )
+        .join("");
+    }
+    if ($("branch-sync-from") && !$("branch-sync-from").value) {
+      $("branch-sync-from").value = "main";
+    }
+  } catch {
+    if (menu) menu.hidden = true;
+  }
+}
+
+async function gitAction(path, body) {
+  const status = $("branch-action-status");
+  if (status) status.textContent = "Working…";
+  try {
+    const res = await api(path, { method: "POST", body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.message || data.error || res.statusText);
+    }
+    if (status) status.textContent = data.message || "OK";
+    await refreshGitStatus();
+  } catch (e) {
+    if (status) status.textContent = String(e.message || e);
+  }
+}
+
+document.querySelectorAll("[data-tickets-view]").forEach((btn) => {
+  btn.addEventListener("click", () =>
+    setTicketsView(btn.getAttribute("data-tickets-view")),
+  );
+});
+
+$("btn-branch-checkout")?.addEventListener("click", () => {
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  const name = $("branch-select")?.value;
+  if (!folder || !name) return;
+  gitAction("/api/git/checkout", { folder, name });
+});
+$("btn-branch-create")?.addEventListener("click", () => {
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  const name = $("branch-new-name")?.value?.trim();
+  if (!folder || !name) return;
+  gitAction("/api/git/create-branch", { folder, name, checkout: true });
+});
+$("btn-branch-merge")?.addEventListener("click", () => {
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  const fromBranch = $("branch-sync-from")?.value?.trim() || "main";
+  if (!folder) return;
+  gitAction("/api/git/sync", { folder, fromBranch, strategy: "merge" });
+});
+$("btn-branch-rebase")?.addEventListener("click", () => {
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  const fromBranch = $("branch-sync-from")?.value?.trim() || "main";
+  if (!folder) return;
+  gitAction("/api/git/sync", { folder, fromBranch, strategy: "rebase" });
+});
+
 // Boot
 showView("chat");
 showSettingsSection("general");
 setEmptyTimeline($("timeline"));
 renderRunSummary([], []);
+setLiveStage("Idle", "idle", null);
 
 // Restore last project path immediately (before settings API).
 setActiveFolder(readStoredFolder(), { persistLocal: false });
 
 $("btn-use-folder")?.addEventListener("click", () => {
   rememberFolder($("chat-folder")?.value || "");
+  refreshGitStatus();
 });
 $("chat-folder")?.addEventListener("change", () => {
   const f = ($("chat-folder")?.value || "").trim();
   if (f) setActiveFolder(f, { persistLocal: true, syncInputs: false });
+  refreshGitStatus();
 });
 
 async function bootstrapWorkspaceFolder() {

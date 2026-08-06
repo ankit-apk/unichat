@@ -2,8 +2,12 @@
  * Mount heavy dependency trees into isolation so tests can run without
  * full recursive copy (node_modules, .venv, vendor, etc.).
  *
- * Strategy: symlink from destination → isolation when the dep dir exists
- * on the live project and was excluded from the copy filter.
+ * Strategy: absolute symlink isolation → live project dep dir when present
+ * and excluded from the copy filter.
+ *
+ * Security: these links can write-through to the live tree if the OS sandbox
+ * allows writes following symlinks. Linux bwrap remounts common dep leaves RO;
+ * prefer running with sandbox enabled. Inventory skips dep dirs via policy.
  */
 import path from "node:path";
 import { symlink, lstat, mkdir } from "node:fs/promises";

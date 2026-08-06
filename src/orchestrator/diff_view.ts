@@ -1,9 +1,9 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import type { PatchBundle, PatchEntry } from "../types.js";
+import { existsSync, readdirSync } from "node:fs";
+import type { FileStateOrAbsent, PatchBundle, PatchEntry } from "../types.js";
 import { readPatchBundle } from "../patch/bundle.js";
-import type { BlobStore } from "../workspace/blobs.js";
+import { BlobStore } from "../workspace/blobs.js";
 
 export interface FileDiff {
   path: string;
@@ -13,6 +13,8 @@ export interface FileDiff {
   afterText?: string;
   unified: string;
   binary: boolean;
+  /** Why text was unavailable (missing blob, binary, oversized, …) */
+  note?: string;
 }
 
 export interface DiffPayload {
@@ -20,28 +22,52 @@ export interface DiffPayload {
   baselineId: string;
   resultTreeId: string;
   files: FileDiff[];
+  blobRoot?: string;
+}
+
+export interface LoadDiffOpts {
+  patchBundlePath?: string;
+  /** Preferred blob directory (epoch/checkpoint) */
+  blobRoot?: string;
+  /** Extra candidate blob roots to try */
+  extraBlobRoots?: string[];
+  isolationPath?: string;
+  destinationRoot?: string;
 }
 
 export async function buildDiffFromPatch(
   patchPath: string,
   blobStore: BlobStore,
+  opts?: {
+    isolationPath?: string;
+    destinationRoot?: string;
+    extraStores?: BlobStore[];
+  },
 ): Promise<DiffPayload> {
   const bundle = await readPatchBundle(patchPath);
+  const stores = [blobStore, ...(opts?.extraStores ?? [])];
   const files: FileDiff[] = [];
   for (const e of bundle.entries) {
-    files.push(await entryToDiff(e, blobStore));
+    files.push(
+      await entryToDiff(e, stores, {
+        isolationPath: opts?.isolationPath,
+        destinationRoot: opts?.destinationRoot,
+      }),
+    );
   }
   return {
     runId: bundle.runId,
     baselineId: bundle.baselineId,
     resultTreeId: bundle.resultTreeId,
     files,
+    blobRoot: blobStore.root,
   };
 }
 
 async function entryToDiff(
   e: PatchEntry,
-  blobStore: BlobStore,
+  stores: BlobStore[],
+  paths: { isolationPath?: string; destinationRoot?: string },
 ): Promise<FileDiff> {
   const op: FileDiff["op"] = !e.before.present
     ? "add"
@@ -51,52 +77,203 @@ async function entryToDiff(
         ? "rename"
         : "modify";
 
-  let beforeText: string | undefined;
-  let afterText: string | undefined;
-  let binary = false;
+  const before = await resolveTextSide(e.before, stores, {
+    relPath: e.fromPath || e.path,
+    // Before content is live destination when present; isolation only for after
+    fileRoots: [paths.destinationRoot].filter(Boolean) as string[],
+  });
+  const after = await resolveTextSide(e.after, stores, {
+    relPath: e.path,
+    fileRoots: [paths.isolationPath, paths.destinationRoot].filter(
+      Boolean,
+    ) as string[],
+  });
 
-  const MAX_TEXT = 1_500_000; // ~1.5MB per side — avoid OOM on huge files
-  try {
-    if (e.before.present && e.before.type === "file" && e.before.blobRef) {
-      const buf = await blobStore.getBuffer(e.before.blobRef);
-      if (looksBinary(buf) || buf.length > MAX_TEXT) binary = true;
-      else beforeText = buf.toString("utf8");
-    }
-    if (e.after.present && e.after.type === "file" && e.after.blobRef) {
-      const buf = await blobStore.getBuffer(e.after.blobRef);
-      if (looksBinary(buf) || buf.length > MAX_TEXT) binary = true;
-      else afterText = buf.toString("utf8");
-    }
-  } catch {
-    binary = true;
+  const notes = [before.note, after.note].filter(Boolean);
+  // Only treat as opaque binary if we truly have no text for a present file side
+  // that should be text. Partial success still shows a useful diff.
+  const beforeMissing =
+    e.before.present &&
+    e.before.type === "file" &&
+    before.text === undefined &&
+    before.binary;
+  const afterMissing =
+    e.after.present &&
+    e.after.type === "file" &&
+    after.text === undefined &&
+    after.binary;
+  const fullyOpaque =
+    (beforeMissing || !e.before.present || e.before.type !== "file") &&
+    (afterMissing || !e.after.present || e.after.type !== "file") &&
+    (beforeMissing || afterMissing);
+
+  if (fullyOpaque && (beforeMissing || afterMissing)) {
+    return {
+      path: e.path,
+      op,
+      fromPath: e.fromPath,
+      beforeText: before.text,
+      afterText: after.text,
+      unified:
+        `Unable to load text for ${e.path} (${op})\n` +
+        (notes.length ? notes.map((n) => `  - ${n}`).join("\n") + "\n" : "") +
+        `  Tip: blobs may be under the conversation epoch, not this run folder.\n`,
+      binary: true,
+      note: notes.join("; ") || "binary_or_missing",
+    };
   }
 
-  const unified = binary
-    ? `Binary or oversized file ${e.path} (${op})\n`
-    : makeUnifiedDiff(
-        e.fromPath || e.path,
-        e.path,
-        beforeText ?? "",
-        afterText ?? "",
-      );
+  // Symlinks: show target change as text
+  if (
+    (e.before.present && e.before.type === "symlink") ||
+    (e.after.present && e.after.type === "symlink")
+  ) {
+    const b = e.before.present
+      ? e.before.type === "symlink"
+        ? `symlink → ${e.before.symlinkTarget ?? ""}`
+        : before.text ?? "[file]"
+      : "";
+    const a = e.after.present
+      ? e.after.type === "symlink"
+        ? `symlink → ${e.after.symlinkTarget ?? ""}`
+        : after.text ?? "[file]"
+      : "";
+    return {
+      path: e.path,
+      op,
+      fromPath: e.fromPath,
+      beforeText: b,
+      afterText: a,
+      unified: makeUnifiedDiff(e.fromPath || e.path, e.path, b, a),
+      binary: false,
+    };
+  }
+
+  const unified = makeUnifiedDiff(
+    e.fromPath || e.path,
+    e.path,
+    before.text ?? "",
+    after.text ?? "",
+  );
 
   return {
     path: e.path,
     op,
     fromPath: e.fromPath,
-    beforeText,
-    afterText,
-    unified,
-    binary,
+    beforeText: before.text,
+    afterText: after.text,
+    unified:
+      notes.length && (beforeMissing || afterMissing)
+        ? unified +
+          `\n# note: ${notes.join("; ")}\n`
+        : unified,
+    binary: false,
+    note: notes.length ? notes.join("; ") : undefined,
   };
 }
 
-function looksBinary(buf: Buffer): boolean {
-  const n = Math.min(buf.length, 8000);
-  for (let i = 0; i < n; i++) {
-    if (buf[i] === 0) return true;
+async function resolveTextSide(
+  state: FileStateOrAbsent,
+  stores: BlobStore[],
+  opts: { relPath: string; fileRoots: string[] },
+): Promise<{ text?: string; binary: boolean; note?: string }> {
+  if (!state.present) return { binary: false };
+  if (state.type === "symlink") {
+    return {
+      text: `symlink → ${state.symlinkTarget ?? ""}`,
+      binary: false,
+    };
   }
-  return false;
+
+  const MAX_TEXT = 2_000_000; // 2MB per side
+  const hash = state.blobRef || state.contentHash;
+
+  // 1) Blob store(s)
+  if (hash) {
+    for (const store of stores) {
+      try {
+        if (!store.has(hash)) continue;
+        const buf = await store.getBuffer(hash);
+        if (buf.length > MAX_TEXT) {
+          // Still show a truncated preview rather than “binary”
+          const sample = buf.subarray(0, 256_000);
+          if (!looksBinary(sample)) {
+            return {
+              text:
+                sample.toString("utf8") +
+                `\n\n… [truncated: file is ${(buf.length / 1024).toFixed(0)} KB; showing first 250 KB]\n`,
+              binary: false,
+              note: `truncated_${buf.length}`,
+            };
+          }
+          return {
+            binary: true,
+            note: `oversized_binary ${buf.length} bytes`,
+          };
+        }
+        if (looksBinary(buf)) {
+          return { binary: true, note: "nul_byte_or_binary" };
+        }
+        return { text: buf.toString("utf8"), binary: false };
+      } catch {
+        /* try next store / fallback */
+      }
+    }
+  }
+
+  // 2) Read from isolation / destination filesystem
+  for (const root of opts.fileRoots) {
+    if (!root) continue;
+    const abs = path.resolve(root, opts.relPath);
+    if (!abs.startsWith(path.resolve(root))) continue;
+    if (!existsSync(abs)) continue;
+    try {
+      const buf = await readFile(abs);
+      if (buf.length > MAX_TEXT) {
+        const sample = buf.subarray(0, 256_000);
+        if (!looksBinary(sample)) {
+          return {
+            text:
+              sample.toString("utf8") +
+              `\n\n… [truncated from disk: ${(buf.length / 1024).toFixed(0)} KB]\n`,
+            binary: false,
+            note: "disk_truncated",
+          };
+        }
+        return { binary: true, note: "disk_binary_oversized" };
+      }
+      if (looksBinary(buf)) {
+        return { binary: true, note: "disk_binary" };
+      }
+      return { text: buf.toString("utf8"), binary: false, note: "from_disk" };
+    } catch {
+      /* */
+    }
+  }
+
+  return {
+    binary: true,
+    note: hash
+      ? `blob_missing:${hash.slice(0, 12)}`
+      : "no_hash_or_blob",
+  };
+}
+
+/**
+ * Binary heuristic: NUL in the first 8KB, or high ratio of non-text bytes.
+ * UTF-8 with BOM / multi-byte is fine (no NUL).
+ */
+function looksBinary(buf: Buffer): boolean {
+  if (buf.length === 0) return false;
+  const n = Math.min(buf.length, 8000);
+  let suspicious = 0;
+  for (let i = 0; i < n; i++) {
+    const c = buf[i]!;
+    if (c === 0) return true;
+    // Allow tab/lf/cr and printable + high-bit UTF-8
+    if (c < 7 || (c > 13 && c < 32)) suspicious++;
+  }
+  return suspicious / n > 0.3;
 }
 
 /** Minimal unified diff (line-based LCS-ish Myers simplified). */
@@ -112,14 +289,10 @@ export function makeUnifiedDiff(
   if (a.length && a[a.length - 1] === "") a.pop();
   if (b.length && b[b.length - 1] === "") b.pop();
 
-  const lines: string[] = [
-    `--- a/${oldPath}`,
-    `+++ b/${newPath}`,
-  ];
+  const lines: string[] = [`--- a/${oldPath}`, `+++ b/${newPath}`];
 
   // Simple whole-file hunk for MVP readability
   lines.push(`@@ -1,${a.length} +1,${b.length} @@`);
-  const max = Math.max(a.length, b.length);
   // LCS DP is O(n*m) memory — cap tightly; large files get truncated hunks
   const MAX_LINES = 2500;
   if (a.length + b.length < MAX_LINES && a.length * b.length < 2_000_000) {
@@ -130,11 +303,11 @@ export function makeUnifiedDiff(
       else lines.push(`+${op.line}`);
     }
   } else {
-    lines.push(`@@ large file — showing first 80 lines of each side @@`);
-    for (const line of a.slice(0, 80)) lines.push(`-${line}`);
-    if (a.length > 80) lines.push(`-… (${a.length - 80} more lines omitted)`);
-    for (const line of b.slice(0, 80)) lines.push(`+${line}`);
-    if (b.length > 80) lines.push(`+… (${b.length - 80} more lines omitted)`);
+    lines.push(`@@ large file — showing first 120 lines of each side @@`);
+    for (const line of a.slice(0, 120)) lines.push(`-${line}`);
+    if (a.length > 120) lines.push(`-… (${a.length - 120} more lines omitted)`);
+    for (const line of b.slice(0, 120)) lines.push(`+${line}`);
+    if (b.length > 120) lines.push(`+… (${b.length - 120} more lines omitted)`);
   }
   return lines.join("\n") + "\n";
 }
@@ -183,16 +356,61 @@ function diffLines(a: string[], b: string[]): DiffOp[] {
   return ops;
 }
 
+function collectBlobRoots(
+  dataRoot: string,
+  runId: string,
+  opts?: LoadDiffOpts,
+): string[] {
+  const workDir = path.join(dataRoot, "runs", runId);
+  const candidates: string[] = [];
+  const add = (p?: string | null) => {
+    if (!p) return;
+    const r = path.resolve(p);
+    if (!candidates.includes(r) && existsSync(r)) candidates.push(r);
+  };
+
+  add(opts?.blobRoot);
+  for (const e of opts?.extraBlobRoots ?? []) add(e);
+  add(path.join(workDir, "blobs"));
+
+  // Isolation sibling: runs/<id>/isolation → runs/<id>/blobs already tried;
+  // epoch workDir may be a different run folder
+  if (opts?.isolationPath) {
+    const iso = path.resolve(opts.isolationPath);
+    add(path.join(path.dirname(iso), "blobs"));
+    // Common layout: .../runs/<epochRunId>/isolation and .../runs/<epochRunId>/blobs
+    add(path.join(iso, "..", "blobs"));
+  }
+
+  // Scan recent run dirs under dataRoot for blob stores that contain content
+  // (sticky epoch often keeps blobs on the first run's workDir)
+  try {
+    const runsDir = path.join(dataRoot, "runs");
+    if (existsSync(runsDir)) {
+      const dirs = readdirSync(runsDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .slice(-40); // bound
+      for (const d of dirs) {
+        add(path.join(runsDir, d, "blobs"));
+      }
+    }
+  } catch {
+    /* */
+  }
+
+  return candidates;
+}
+
 export async function loadDiffForRun(
   dataRoot: string,
   runId: string,
   patchBundlePath?: string,
+  opts?: LoadDiffOpts,
 ): Promise<DiffPayload | null> {
   const workDir = path.join(dataRoot, "runs", runId);
-  let patchPath = patchBundlePath;
+  let patchPath = opts?.patchBundlePath || patchBundlePath;
   if (!patchPath || !existsSync(patchPath)) {
-    // try latest patch-round-*.json
-    const { readdirSync } = await import("node:fs");
     try {
       const files = readdirSync(workDir)
         .filter((f) => f.startsWith("patch-round-") && f.endsWith(".json"))
@@ -203,24 +421,28 @@ export async function loadDiffForRun(
       return null;
     }
   }
-  const { BlobStore } = await import("../workspace/blobs.js");
-  // Prefer epoch-adjacent blobs: isolation/../blobs or workDir/blobs
-  let blobRoot = path.join(workDir, "blobs");
-  if (!existsSync(blobRoot)) {
-    // isolation sibling
-    const iso = path.join(workDir, "isolation");
-    if (existsSync(path.join(path.dirname(iso), "blobs"))) {
-      blobRoot = path.join(path.dirname(iso), "blobs");
-    }
+
+  const roots = collectBlobRoots(dataRoot, runId, {
+    ...opts,
+    patchBundlePath: patchPath,
+  });
+  if (!roots.length) {
+    // Still try disk fallbacks with empty store
+    const empty = new BlobStore(path.join(workDir, "blobs"));
+    await empty.init();
+    return buildDiffFromPatch(patchPath, empty, {
+      isolationPath: opts?.isolationPath,
+      destinationRoot: opts?.destinationRoot,
+    });
   }
-  // Also try parent of isolation if patch references isolation elsewhere
-  try {
-    const bundle = JSON.parse(await readFile(patchPath, "utf8")) as PatchBundle;
-    void bundle;
-  } catch {
-    /* */
-  }
-  const blobStore = new BlobStore(blobRoot);
-  await blobStore.init();
-  return buildDiffFromPatch(patchPath, blobStore);
+
+  const stores = roots.map((r) => new BlobStore(r));
+  for (const s of stores) await s.init();
+
+  // Primary = first root (preferred epoch blobRoot)
+  return buildDiffFromPatch(patchPath, stores[0]!, {
+    isolationPath: opts?.isolationPath,
+    destinationRoot: opts?.destinationRoot,
+    extraStores: stores.slice(1),
+  });
 }

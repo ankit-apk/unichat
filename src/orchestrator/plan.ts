@@ -91,6 +91,13 @@ function normalizeTickets(raw: unknown): PlanTicket[] {
           o.owner === "reviewer" || o.owner === "editor"
             ? o.owner
             : undefined,
+        dependsOn: asStringArray(o.depends_on ?? o.dependsOn).slice(0, 12),
+        yields:
+          o.yields != null
+            ? String(o.yields).slice(0, 200)
+            : o.delivers != null
+              ? String(o.delivers).slice(0, 200)
+              : undefined,
       };
     }
     return {
@@ -178,11 +185,16 @@ export function markTicket(
         }
       : t,
   );
+  const nextActive =
+    status === "in_progress"
+      ? ticketId
+      : plan.activeTicketId === ticketId
+        ? undefined
+        : plan.activeTicketId;
   return {
     ...plan,
     tickets,
-    activeTicketId:
-      status === "in_progress" ? ticketId : plan.activeTicketId,
+    activeTicketId: nextActive,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -201,12 +213,51 @@ Respond with a JSON object (fenced code block preferred):
   "steps": ["high-level step"],
   "open_questions": ["..."],
   "tickets": [
-    { "id": "t1", "title": "Short title", "description": "What to implement", "status": "queued" }
+    {
+      "id": "t1",
+      "title": "Short title",
+      "description": "What to implement",
+      "status": "queued",
+      "depends_on": [],
+      "yields": "What this ticket delivers"
+    }
   ]
 }
 
 Tickets should be small, ordered implementation units suitable for multi-agent handoff.
+Use depends_on for ordering (ticket ids). yields = short user-facing deliverable.
 After the JSON, you may add a short human summary.`;
+}
+
+export function planReviewPrompt(planText: string, user: string): string {
+  return `You are reviewing a PLAN only (read-only). Do NOT edit files.
+
+User request:
+${user}
+
+Plan draft:
+${planText}
+
+Critique structure, risks, ticket split, missing acceptance criteria, and dependencies.
+Respond with JSON:
+{
+  "status": "aligned" | "needs_attention",
+  "summary": "short verdict",
+  "findings": [{ "severity": "high"|"medium"|"low", "message": "..." }],
+  "suggested_ticket_fixes": ["..."]
+}`;
+}
+
+export function clarifyPrompt(user: string, mode: string): string {
+  return `You are in CLARIFY mode (read-only). The user request may be ambiguous.
+
+Mode context: ${mode}
+User request:
+${user}
+
+If scope, acceptance criteria, target files, or success metrics are unclear, ask up to 5 short clarifying questions.
+Do NOT invent product decisions. Do NOT edit files.
+Prefer a numbered list of questions. If already clear enough to proceed, say so and restate the assumed scope in 2–3 bullets.`;
 }
 
 export function implementTicketPrompt(

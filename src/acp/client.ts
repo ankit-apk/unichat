@@ -201,7 +201,8 @@ export class AcpClient extends EventEmitter {
         let optionId: string | undefined;
         let selected = false;
 
-        if (this.opts.autoApprovePermissions !== false) {
+        // Only auto-approve when explicitly enabled (undefined = interactive/deny)
+        if (this.opts.autoApprovePermissions === true) {
           const prefer = options.find((o) =>
             /allow|approve|yes|accept/i.test(
               String(o.optionId ?? o.name ?? o.kind ?? ""),

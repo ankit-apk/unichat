@@ -31,11 +31,13 @@ import { decideReviewHandoff, isTransientAgentError } from "./handoff.js";
 import { getSessionPool } from "./session_pool.js";
 import { BlobStore } from "../workspace/blobs.js";
 import {
+  clarifyPrompt,
   implementTicketPrompt,
   markTicket,
   nextQueuedTicket,
   parsePlanFromText,
   planPrompt,
+  planReviewPrompt,
 } from "./plan.js";
 import {
   baselinePathForWorkDir,
@@ -49,6 +51,62 @@ import {
   unregisterActiveRun,
 } from "./run_control.js";
 import { isPermissionTimeoutError } from "../permissions/queue.js";
+
+function resetTicket(
+  store: UniChatStore,
+  conversationId: string,
+  ticketId: string | undefined,
+  status: import("../types.js").PlanTicket["status"],
+  activity: string,
+): void {
+  if (!ticketId) return;
+  const conv = store.getConversation(conversationId);
+  const plan = conv?.plan;
+  if (!plan) return;
+  const existing = plan.tickets.find((t) => t.id === ticketId);
+  if (!existing) return;
+  if (existing.status !== "in_progress" && existing.status !== "review") return;
+  const updated = markTicket(plan, ticketId, status, activity);
+  store.updateConversationMeta(conversationId, { plan: updated });
+}
+
+function promoteTicketToDone(
+  store: UniChatStore,
+  conversationId: string,
+  ticketId: string | undefined,
+  runId: string,
+): void {
+  if (!ticketId) return;
+  const conv = store.getConversation(conversationId);
+  const plan = conv?.plan;
+  if (!plan) return;
+  const t = plan.tickets.find((x) => x.id === ticketId);
+  if (!t) return;
+  if (t.status === "done") return;
+  const updated = markTicket(plan, ticketId, "done", "Applied", runId);
+  store.updateConversationMeta(conversationId, { plan: updated });
+}
+
+/**
+ * Shared success path for full-bundle apply: outcome, ticket → done, clear epoch.
+ * Selective apply should pass fullBundle=false (keep ticket in review + epoch).
+ */
+export function finalizeSuccessfulApply(
+  store: UniChatStore,
+  run: RunRecord,
+  opts?: { fullBundle?: boolean },
+): void {
+  const fullBundle = opts?.fullBundle !== false;
+  run.state = "completed";
+  run.outcome = "applied";
+  run.error = undefined;
+  store.updateRun(run);
+  if (!fullBundle) return;
+  const tid =
+    run.taskContext?.ticketId || run.checkpoint?.taskContext?.ticketId;
+  if (tid) promoteTicketToDone(store, run.conversationId, tid, run.id);
+  store.clearConversationEpoch(run.conversationId);
+}
 
 export interface RunOptions {
   store: UniChatStore;
@@ -70,6 +128,10 @@ export interface RunOptions {
   skipReview?: boolean;
   /** When mode=implement, optional specific ticket id. */
   ticketId?: string;
+  /** Ask clarifying questions before edit/plan when request is ambiguous. */
+  clarifyFirst?: boolean;
+  /** After plan draft, run second agent RO critique. */
+  reviewPlanWithSecondAgent?: boolean;
   /** Skip live agents — for offline unit tests */
   dryRun?: boolean;
   /** Force new ACP sessions (e.g. after /reset already cleared pool). */
@@ -273,13 +335,89 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         emit("failed", "system", run.error, { chatVisible: true });
         return run;
       }
-      implementTicket =
-        (opts.ticketId
-          ? conversationPlan.tickets.find((t) => t.id === opts.ticketId)
-          : undefined) ||
-        nextQueuedTicket(conversationPlan) ||
-        null;
+      // Resume: reuse the ticket from the prior run's taskContext if available
+      const resumeTicketId =
+        opts.resumeFrom && run.taskContext?.ticketId
+          ? run.taskContext.ticketId
+          : run.checkpoint?.taskContext?.ticketId;
+      if (resumeTicketId) {
+        implementTicket =
+          conversationPlan.tickets.find((t) => t.id === resumeTicketId) || null;
+      }
       if (!implementTicket) {
+        implementTicket =
+          (opts.ticketId
+            ? conversationPlan.tickets.find((t) => t.id === opts.ticketId)
+            : undefined) ||
+          nextQueuedTicket(conversationPlan) ||
+          null;
+      }
+
+      // Block starting a *new* ticket while another is awaiting apply (review).
+      // Reusing the same isolation for ticket B would make patches cumulative and
+      // cause apply conflicts / wrong ticket promotion.
+      const reviewTickets = conversationPlan.tickets.filter(
+        (t) => t.status === "review",
+      );
+      if (
+        reviewTickets.length &&
+        (!implementTicket ||
+          !reviewTickets.some((t) => t.id === implementTicket!.id))
+      ) {
+        const ids = reviewTickets.map((t) => t.id).join(", ");
+        run.state = "failed";
+        run.outcome = "failed";
+        run.error =
+          `Ticket(s) ${ids} await apply (status=review). Apply or discard those changes before starting another ticket.`;
+        opts.store.updateRun(run);
+        emit("failed", "system", run.error, { chatVisible: true });
+        return run;
+      }
+
+      // Reclaim abandoned in_progress only (never steal review = ready-to-apply)
+      if (!implementTicket) {
+        const stale = conversationPlan.tickets.find(
+          (t) => t.status === "in_progress",
+        );
+        if (stale) {
+          conversationPlan = markTicket(
+            conversationPlan,
+            stale.id,
+            "queued",
+            "Reclaimed stale in_progress for retry",
+            run.id,
+          );
+          opts.store.updateConversationMeta(opts.conversationId, {
+            plan: conversationPlan,
+          });
+          implementTicket =
+            conversationPlan.tickets.find((t) => t.id === stale.id) || null;
+        }
+      }
+      if (!implementTicket) {
+        const anyPending = conversationPlan.tickets.some(
+          (t) => t.status !== "done",
+        );
+        if (anyPending) {
+          const pending = conversationPlan.tickets
+            .filter((t) => t.status !== "done")
+            .map((t) => `${t.id}(${t.status})`)
+            .join(", ");
+          run.state = "completed";
+          run.outcome = "answered";
+          opts.store.updateRun(run);
+          emit(
+            "final_reply",
+            "system",
+            `Tickets pending but none queued/blocked: ${pending}. Apply review tickets or reset a ticket to queued to continue.`,
+            {
+              fullText: `Tickets pending but none queued/blocked: ${pending}`,
+              chatVisible: true,
+              outcome: "answered",
+            },
+          );
+          return run;
+        }
         run.state = "completed";
         run.outcome = "answered";
         opts.store.updateRun(run);
@@ -335,7 +473,12 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
     const dest = path.resolve(opts.destinationRoot);
     const mode = opts.baselineMode ?? run.baselineMode;
     const epoch = opts.store.getConversationEpoch(opts.conversationId);
+    // Ask/plan must not leave a sticky dirty epoch for later mutate modes.
+    // Implement with unapplied review tickets also refuses reuse (blocked above).
+    const mutateMode =
+      runMode !== "ask" && runMode !== "plan";
     const canReuseEpoch =
+      mutateMode &&
       !opts.forceNewSessions &&
       !!epoch &&
       epoch.destinationRoot === dest &&
@@ -435,13 +578,10 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         epoch.baselineInventoryPath || baselinePathForWorkDir(epoch.workDir);
       let baseline = await loadBaselineInventory(invPath);
       if (!baseline) {
-        // Epoch without saved baseline — capture once from current tree only if
-        // no prior edits expected; still prefer fail-soft: scan is wrong if dirty.
-        baseline = await scanInventory(epoch.isolationPath, policy, blobStore, {
-          storeBlobs: true,
-        });
-        baseline.baselineId = epoch.baselineId || baseline.baselineId;
-        await saveBaselineInventory(epoch.workDir, baseline);
+        // Never re-scan a possibly dirty isolation as "immutable" baseline
+        throw new Error(
+          `Missing immutable baseline inventory at ${invPath}; cannot reuse epoch safely. Use /reset or forceNewSessions.`,
+        );
       }
       iso = {
         isolationPath: epoch.isolationPath,
@@ -488,19 +628,23 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       run.isolationPath = iso.isolationPath;
       run.baselineId = iso.baseline.baselineId;
       opts.store.updateRun(run);
-      const prevGen = epoch?.generation ?? 0;
-      opts.store.setConversationEpoch({
-        conversationId: opts.conversationId,
-        destinationRoot: dest,
-        baselineMode: mode,
-        isolationPath: iso.isolationPath,
-        baselineId: iso.baseline.baselineId,
-        workDir,
-        baselineInventoryPath: invPath,
-        blobRoot,
-        generation: prevGen + 1,
-        updatedAt: new Date().toISOString(),
-      });
+      // Only sticky-epoch mutate modes; ask/plan isolation is disposable
+      // and must not clear an existing mutate epoch (e.g. awaiting_approval).
+      if (mutateMode) {
+        const prevGen = epoch?.generation ?? 0;
+        opts.store.setConversationEpoch({
+          conversationId: opts.conversationId,
+          destinationRoot: dest,
+          baselineMode: mode,
+          isolationPath: iso.isolationPath,
+          baselineId: iso.baseline.baselineId,
+          workDir,
+          baselineInventoryPath: invPath,
+          blobRoot,
+          generation: prevGen + 1,
+          updatedAt: new Date().toISOString(),
+        });
+      }
       setCheckpoint({
         stage: "c1_isolation",
         isolationPath: iso.isolationPath,
@@ -520,6 +664,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           isolationPath: iso.isolationPath,
           baselineId: iso.baseline.baselineId,
           blobRoot,
+          stickyEpoch: mutateMode,
         },
       );
     }
@@ -577,6 +722,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           chatVisible: true,
           outcome: "cancelled",
         });
+        if (runMode === "implement") {
+          resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", "Cancelled — re-queued");
+        }
         return run;
       }
       run.currentRound = round;
@@ -590,9 +738,22 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         Boolean(lastGrokText) &&
         Boolean(run.patchBundlePath);
 
+      let clarifyTurn = false;
       if (!skipEditor) {
         let editPrompt: string;
-        if (runMode === "plan" && round === 1) {
+        const settingsPipe = loadSettings(opts.dataRoot).pipeline;
+        const wantClarify =
+          (opts.clarifyFirst ?? settingsPipe.clarifyFirst) &&
+          round === 1 &&
+          stageStart === "full" &&
+          (runMode === "change" || runMode === "plan") &&
+          !run.taskContext?.clarifications &&
+          !looksAlreadyClarified(opts.prompt);
+
+        if (wantClarify) {
+          clarifyTurn = true;
+          editPrompt = clarifyPrompt(opts.prompt, runMode);
+        } else if (runMode === "plan" && round === 1) {
           editPrompt = planPrompt(opts.prompt);
         } else if (runMode === "ask" && round === 1) {
           editPrompt = buildAskPrompt(opts.prompt, iso.baseline.baselineId);
@@ -665,6 +826,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
                 outcome: "awaiting_permission",
               },
             );
+            // Keep ticket in_progress for retry; do not requeue yet — retry reuses same ticket via resumeTicketId
             return run;
           }
           const transient = isTransientAgentError(e);
@@ -682,6 +844,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             retryable: transient,
             retryStage: "editor",
           });
+          if (runMode === "implement") {
+            resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", `Editor failed: ${run.error.slice(0,120)}`);
+          }
           return run;
         }
 
@@ -705,11 +870,78 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           },
         );
 
+        // Clarify-first turn: always surface reply; stop if questions, else continue
+        const settingsPipe2 = loadSettings(opts.dataRoot).pipeline;
+        if (clarifyTurn) {
+          if (looksLikeClarifyingQuestions(editResult.text)) {
+            run.state = "completed";
+            run.outcome = "answered";
+            run.taskContext = {
+              ...(run.taskContext ?? {
+                userIntent: opts.prompt,
+                mode: runMode,
+              }),
+              clarifications: editResult.text,
+            };
+            opts.store.updateRun(run);
+            emit(
+              "clarify",
+              "system",
+              "Clarifying questions — reply with answers, then re-send to continue",
+              { chatVisible: true, questions: editResult.text },
+            );
+            emitFinalReply(
+              emit,
+              primary,
+              editResult.text,
+              {
+                status: "aligned",
+                summary: "Needs clarification",
+                findings: [],
+                rawText: "",
+              },
+              round,
+              iso.baseline.baselineId,
+              0,
+              "answered",
+            );
+            return run;
+          }
+          // Agent said scope is clear — fold restatement into context and re-prompt
+          run.taskContext = {
+            ...(run.taskContext ?? {
+              userIntent: opts.prompt,
+              mode: runMode,
+            }),
+            clarifications: editResult.text,
+            acceptanceNotes: editResult.text.slice(0, 1500),
+          };
+          opts.store.updateRun(run);
+          const followUp =
+            runMode === "plan"
+              ? planPrompt(opts.prompt)
+              : buildPrimaryPrompt(opts.prompt, iso.baseline.baselineId);
+          emit(
+            "clarify_resolved",
+            "system",
+            "Scope clear — continuing without further questions",
+            { chatVisible: false },
+          );
+          const follow = await withTransientRetry(
+            () => editorClient.prompt(followUp),
+            2,
+          );
+          lastGrokText = follow.text;
+          editResult = follow;
+          clarifyTurn = false;
+        }
+
         // Ask mode: answer only, never patch/apply
         if (runMode === "ask") {
           run.state = "completed";
           run.outcome = "answered";
           opts.store.updateRun(run);
+          // Isolation was disposable (no epoch set); leave any prior mutate epoch alone
           emitFinalReply(
             emit,
             primary,
@@ -728,9 +960,69 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           return run;
         }
 
-        // Plan mode: capture plan, no tests/review/apply
+        // Plan mode: capture plan, optional second-agent review, no apply
         if (runMode === "plan") {
-          const plan = parsePlanFromText(editResult.text);
+          let plan = parsePlanFromText(editResult.text);
+          const wantPlanReview =
+            opts.reviewPlanWithSecondAgent ??
+            settingsPipe2.reviewPlanWithSecondAgent;
+          if (wantPlanReview && reviewer) {
+            emit(
+              "plan_review_start",
+              "orchestrator",
+              `Plan review with ${reviewer.name}`,
+              { chatVisible: true },
+            );
+            try {
+              const reviewBind = await pool.getOrCreate({
+                conversationId: opts.conversationId,
+                role: "reviewer",
+                agent: reviewer,
+                cwd: iso.isolationPath,
+                autoApprovePermissions: opts.autoApprovePermissions ?? false,
+                runId: run.id,
+                forceNew,
+                dataRoot: opts.dataRoot,
+                sandboxMode: "reviewer",
+              });
+              reviewerClient = reviewBind.client;
+              attachClient(run.id, reviewBind.client);
+              const pr = await withTransientRetry(
+                () =>
+                  reviewBind.client.prompt(
+                    planReviewPrompt(editResult.text, opts.prompt),
+                  ),
+                2,
+              );
+              const parsed = parseReviewFromText(
+                pr.text,
+                iso.baseline.baselineId,
+              );
+              plan = {
+                ...plan,
+                reviewNotes: parsed.summary || pr.text.slice(0, 2000),
+                reviewFindings: parsed.findings,
+                updatedAt: new Date().toISOString(),
+              };
+              emit(
+                "plan_review_done",
+                reviewer.id === "codex" ? "codex" : "grok",
+                `Plan review: ${parsed.status} — ${truncate(parsed.summary, 200)}`,
+                {
+                  chatVisible: true,
+                  review: parsed,
+                  fullText: pr.text,
+                },
+              );
+            } catch (e) {
+              emit(
+                "plan_review_done",
+                "system",
+                `Plan review soft-failed: ${e instanceof Error ? e.message : String(e)}`,
+                { chatVisible: true },
+              );
+            }
+          }
           opts.store.updateConversationMeta(opts.conversationId, {
             plan,
           });
@@ -740,7 +1032,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           emit(
             "plan_ready",
             "system",
-            `Plan ready with ${plan.tickets.length} ticket(s). Open Tickets → Start implementation.`,
+            `Plan ready with ${plan.tickets.length} ticket(s)${
+              plan.reviewNotes ? " · second-agent review attached" : ""
+            }. Open Tickets → Start implementation.`,
             { chatVisible: true, plan },
           );
           emitFinalReply(
@@ -750,8 +1044,8 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             {
               status: "aligned",
               summary: "Plan mode complete",
-              findings: [],
-              rawText: "",
+              findings: plan.reviewFindings ?? [],
+              rawText: plan.reviewNotes ?? "",
             },
             round,
             iso.baseline.baselineId,
@@ -1005,6 +1299,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               retryStage: "review",
               preservedEditorText: Boolean(lastGrokText),
             });
+            if (runMode === "implement") {
+              resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", `Review failed: ${run.error.slice(0,120)}`);
+            }
             return run;
           }
         }
@@ -1048,6 +1345,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           retryable: true,
           retryStage: "editor",
         });
+        if (runMode === "implement") {
+          resetTicket(opts.store, opts.conversationId, implementTicket?.id, "blocked", `Blocked: ${handoff.feedback.slice(0,120)}`);
+        }
         // Still surface editor text if any
         if (lastGrokText.trim() && changeCount === 0) {
           emitFinalReply(emit, primary, lastGrokText, review, round, frozenTreeId, 0);
@@ -1210,18 +1510,17 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
           if (run.autoApply) {
             await doApply(run, finalBundle, iso, workDir, opts, emit);
-            opts.store.clearConversationEpoch(opts.conversationId);
-            if (runMode === "implement" && implementTicket && conversationPlan) {
-              conversationPlan = markTicket(
-                conversationPlan,
-                implementTicket.id,
-                "done",
-                "Applied",
-                run.id,
+            // doApply mutates run in place; success finalizes ticket + epoch
+            const applied =
+              (run.state as string) === "completed" &&
+              (run.outcome as string | undefined) === "applied";
+            if (!applied) {
+              emit(
+                "apply_pending",
+                "system",
+                `Auto-apply failed (${run.state}); ticket remains review — use Force apply to retry`,
+                { chatVisible: true, runState: run.state },
               );
-              opts.store.updateConversationMeta(opts.conversationId, {
-                plan: conversationPlan,
-              });
             }
           }
           return run;
@@ -1313,6 +1612,10 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       retryable: true,
       retryStage: "full",
     });
+    {
+      const tid = run.taskContext?.ticketId || run.checkpoint?.taskContext?.ticketId;
+      if (tid) resetTicket(opts.store, opts.conversationId, tid, "queued", "Exited loop — re-queued");
+    }
     return run;
   } catch (e) {
     if (isCancelled(run.id)) {
@@ -1324,6 +1627,10 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         chatVisible: true,
         outcome: "cancelled",
       });
+      {
+        const tid = run.taskContext?.ticketId || run.checkpoint?.taskContext?.ticketId;
+        if (tid) resetTicket(opts.store, opts.conversationId, tid, "queued", "Cancelled — re-queued");
+      }
       return run;
     }
     const transient = isTransientAgentError(e);
@@ -1342,6 +1649,10 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       retryable: run.checkpoint?.retryable,
       retryStage: run.checkpoint?.retryStage,
     });
+    {
+      const tid = run.taskContext?.ticketId || run.checkpoint?.taskContext?.ticketId;
+      if (tid) resetTicket(opts.store, opts.conversationId, tid, "queued", `Failed: ${run.error.slice(0,120)}`);
+    }
     return run;
   } finally {
     unregisterActiveRun(run.id);
@@ -1416,6 +1727,25 @@ ${user}
 Give a clear, accurate answer.`;
 }
 
+/** User already answered clarifications or provided explicit scope. */
+function looksAlreadyClarified(prompt: string): boolean {
+  const p = prompt.toLowerCase();
+  return (
+    /clarif(y|ication|ied)/.test(p) ||
+    /answers?:\s*\n/.test(p) ||
+    /acceptance\s*criteria/.test(p) ||
+    /must\s+(only|not)\b/.test(p) ||
+    (p.includes("files:") && p.includes("scope"))
+  );
+}
+
+function looksLikeClarifyingQuestions(text: string): boolean {
+  const lines = text.split("\n").filter((l) => l.trim());
+  const qMarks = (text.match(/\?/g) || []).length;
+  const numbered = lines.filter((l) => /^\s*(\d+[.)]|[-*])\s+/.test(l)).length;
+  return qMarks >= 2 || (qMarks >= 1 && numbered >= 2);
+}
+
 async function withTransientRetry<T>(
   fn: () => Promise<T>,
   attempts: number,
@@ -1451,29 +1781,53 @@ async function doApply(
   opts.store.updateRun(run);
   emit("apply_start", "orchestrator", "Journaled apply starting");
 
-  const result = await applyPatchBundle({
+  let result = await applyPatchBundle({
     bundle,
     destinationRoot: run.destinationRoot,
     blobStore: iso.blobStore,
     workDir,
     runId: run.id,
   });
+  // Auto force once on conflict, mirroring approveAndApply
+  if (result.status === "conflict") {
+    emit(
+      "apply_conflict",
+      "system",
+      `${result.message} — retrying with force overwrite (safe: skip if already applied).`,
+      { chatVisible: true, autoForce: true },
+    );
+    result = await applyPatchBundle({
+      bundle,
+      destinationRoot: run.destinationRoot,
+      blobStore: iso.blobStore,
+      workDir,
+      runId: run.id,
+      force: true,
+    });
+  }
   run.journalPath = result.journalPath;
 
   if (result.status === "committed") {
     run.state = "verifying_destination";
     opts.store.updateRun(run);
-    run.state = "completed";
-    opts.store.updateRun(run);
-    emit("apply_done", "system", result.message);
-    emit("completed", "system", "Run completed");
+    finalizeSuccessfulApply(opts.store, run, { fullBundle: true });
+    emit("apply_done", "system", result.message, {
+      outcome: "applied",
+      chatVisible: true,
+    });
+    emit("completed", "system", "Run completed", {
+      outcome: "applied",
+      chatVisible: true,
+    });
   } else if (result.status === "conflict") {
     run.state = "failed";
+    run.outcome = "failed";
     run.error = result.message;
     opts.store.updateRun(run);
     emit("apply_conflict", "system", result.message, result.journal);
   } else {
     run.state = "quarantined";
+    run.outcome = "quarantined";
     run.error = result.message;
     opts.store.updateRun(run);
     emit("quarantined", "system", result.message, result.journal);
@@ -1561,19 +1915,25 @@ export async function approveAndApply(
     });
   }
   run.journalPath = result.journalPath;
+  const fullBundle = !opts?.paths?.length;
   if (result.status === "committed") {
-    run.state = "completed";
-    run.outcome = "applied";
-    run.error = undefined;
-    store.updateRun(run);
+    finalizeSuccessfulApply(store, run, { fullBundle });
     emit("apply_done", "system", result.message, {
       outcome: "applied",
       chatVisible: true,
       paths: opts?.paths,
       force: opts?.force,
+      fullBundle,
+      selective: !fullBundle,
     });
-    // New live tree → next message gets a fresh isolation; sessions rotate with cwd.
-    store.clearConversationEpoch(run.conversationId);
+    if (!fullBundle) {
+      emit(
+        "apply_partial",
+        "system",
+        `Selective apply committed ${opts?.paths?.length ?? 0} path(s); ticket remains in review until full apply`,
+        { chatVisible: true, paths: opts?.paths },
+      );
+    }
   } else if (result.status === "conflict") {
     run.state = "failed";
     run.outcome = "failed";
@@ -1721,6 +2081,7 @@ function pauseForMoreCycles(
   },
 ): RunRecord {
   run.state = "awaiting_more_cycles";
+  run.outcome = "awaiting_more_cycles";
   run.error = args.reason;
   run.checkpoint = {
     ...(run.checkpoint ?? { stage: "c5_review" }),

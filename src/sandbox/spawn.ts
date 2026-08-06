@@ -14,7 +14,7 @@ import {
   type SpawnOptionsWithoutStdio,
   execSync,
 } from "node:child_process";
-import { writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync, realpathSync, lstatSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
@@ -242,7 +242,11 @@ export function resolveSandbox(
       bwrapAvailable = hasCmd("bwrap");
     }
     if (bwrapAvailable) {
-      // Minimal bwrap: bind RO / + RW isolation and tmp
+      const isoAbs = path.resolve(opts.isolationPath);
+      const dataAbs = path.resolve(dataRoot);
+      // Reviewer: isolation is RO so post-freeze tree cannot be mutated via shell.
+      // Editor/tests: RW isolation + agent data root.
+      const isoBind = opts.mode === "reviewer" ? "--ro-bind" : "--bind";
       const bargs = [
         "--die-with-parent",
         "--unshare-pid",
@@ -255,17 +259,43 @@ export function resolveSandbox(
         "/",
         "--tmpfs",
         "/tmp",
+        isoBind,
+        isoAbs,
+        isoAbs,
+        // Agent caches / unichat data always RW (sessions, blobs)
         "--bind",
-        path.resolve(opts.isolationPath),
-        path.resolve(opts.isolationPath),
-        "--bind",
-        path.resolve(dataRoot),
-        path.resolve(dataRoot),
+        dataAbs,
+        dataAbs,
         "--chdir",
         path.resolve(opts.cwd),
       ];
+      // Soften dep write-through: isolation dep mounts are often absolute
+      // symlinks into the live project — remount those targets RO for editor/tests.
+      if (opts.mode !== "reviewer") {
+        for (const name of [
+          "node_modules",
+          ".venv",
+          "venv",
+          "vendor",
+          ".bundle",
+        ]) {
+          const leaf = path.join(isoAbs, name);
+          if (!existsSync(leaf)) continue;
+          try {
+            const st = lstatSync(leaf);
+            if (!st.isSymbolicLink() && !st.isDirectory()) continue;
+            const real = realpathSync(leaf);
+            bargs.push("--ro-bind", real, leaf);
+          } catch {
+            /* ignore missing / unreadable deps */
+          }
+        }
+      }
+      // Reviewer still needs a tiny RW scratch under isolation
       if (opts.mode === "reviewer") {
-        // no extra binds for write outside tmp — isolation still bound for read of project
+        const isoTmp = path.join(isoAbs, ".unichat-tmp");
+        mkdirSync(isoTmp, { recursive: true });
+        bargs.push("--bind", isoTmp, isoTmp);
       }
       return {
         command: "bwrap",

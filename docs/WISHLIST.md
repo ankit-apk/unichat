@@ -81,24 +81,74 @@ Flow:
 
 ---
 
-## Implementation status (2026-08-04)
+## Implementation status (2026-08-06)
 
 | # | Feature | Status |
 |---|---------|--------|
 | 1 | Mode select (full / fast / plan / implement) | **Done** — composer + settings default; orchestrator paths |
 | 2 | Show CLI / model / thinking | **Done** — `agent-context` chips + `/api/agent-context` |
-| 3 | Diff viewer + tap-to-explain | **Partial** — Diff panel exists; UX still weak (see #6) |
+| 3 | Diff viewer + tap-to-explain | **Done** — full-screen modal + explain file (Ask) |
 | 4 | Plan mode (RO) | **Done** — RO FS role, plan JSON parse, tickets stored |
-| 5 | Plan → implement ticket board | **Partial** — Tickets board exists; layout squeezed (see #7) |
-| 6 | Full-screen diff viewer | **Wishlist** |
-| 7 | Tickets page UI redesign | **Wishlist** |
-| 8 | Detailed live progress view | **Wishlist** |
-| 9 | Requirement clarity (ask back, no silent assumptions) | **Wishlist** |
-| 10 | Optional second-agent plan review | **Wishlist** |
-| 11 | Tickets: git-tree / dependency “what yields what” view | **Wishlist** |
-| 12 | “Do not ask permissions” option | **Wishlist** |
-| 13 | Notification tones (completion / needs attention) | **Wishlist** |
-| 14 | Git branch: show, create, switch, sync | **Wishlist** |
+| 5 | Plan → implement ticket board | **Done** — spacious board + Implement next |
+| 6 | Full-screen diff viewer | **Done** — modal, filter, j/k, selective apply |
+| 7 | Tickets page UI redesign | **Done** — roomy columns + tabs |
+| 8 | Detailed live progress view | **Done** — header live-stage + step chips |
+| 9 | Requirement clarity (ask back) | **Done** — Settings/composer “Clarify first” |
+| 10 | Optional second-agent plan review | **Done** — Settings/composer “Review plan” |
+| 11 | Tickets: git-tree / yields view | **Done** — Roadmap tab (`depends_on` / `yields`) |
+| 12 | “Do not ask permissions” option | **Done** — named Pipeline setting |
+| 13 | Notification tones | **Done** — soft WebAudio cues + toggle |
+| 14 | Git branch: show, create, switch, sync | **Done** — branch chip + `/api/git/*` |
+| 15 | Personas + custom multi-agent workflows | **Wishlist** |
+
+---
+
+## 15. Personas + workflow builder (Settings)
+
+**Problem:** Pipeline slots are fixed (editor / reviewer) and agent identity is the CLI profile (Grok, Codex), not a named role with its own system prompt. Users want castable “people” (David, Lucy, Luke, Drake) and explicit multi-step handoffs beyond the stock edit→review loop.
+
+**Want**
+
+### Personas (new Settings section)
+
+- **Create / edit / delete personas** in Settings (e.g. **Personas** sidebar section)
+- Each persona has:
+  - **Display name** (e.g. David, Lucy, Luke, Drake)
+  - **Backing agent** — which connected ACP CLI/profile runs it (Grok Build, Codex, …)
+  - **System prompt / persona instructions** (tone, expertise, what they must/must not do)
+  - Optional: default model / thinking level overrides when the agent supports them
+  - Optional: default FS role hint (`editor` RW vs `reviewer` RO) for orchestration safety
+- Personas are first-class config (persist in settings / data dir), listable and reusable across conversations
+- Example: *David* → Grok + proposer system prompt; *Lucy* → Codex + strict review system prompt
+
+### Workflows (compose personas into pipelines)
+
+- **Create a workflow** that defines an ordered (or lightly branched) multi-step process using personas
+- Each step declares:
+  - **Persona** (who acts)
+  - **Role / job** (e.g. propose change, review concrete diff, draft plan, review plan, implement ticket, QA)
+  - **Inputs** (user prompt, prior step output, isolation/patch bundle, plan tickets)
+  - **Outputs** (text, plan, patch, review findings)
+  - **Gates** (optional: must pass deterministic gates / human approval before next step)
+- Example workflow narrative:
+  1. **David** proposes / edits in isolation  
+  2. **Lucy** reviews the concrete patch  
+  3. **Luke** reads review findings and produces a plan / tickets  
+  4. **Drake** reviews the plan  
+  5. (later) implement / apply under existing UniChat isolation + journaled apply rules  
+- UX: Settings → Workflows list + editor (steps as a vertical list or simple graph); pick workflow from composer (alongside Auto / Ask / Change / Plan)
+- Default stock workflow remains current UniChat pipeline; custom workflows are opt-in
+
+### Hard constraints (do not regress)
+
+- Still **orchestrate** ACP agents — no agent rewrite  
+- Isolation, concrete-state review, deterministic gates, journaled apply stay mandatory for any step that mutates files or applies  
+- Persona system prompts are **prompt-layer**; security still from FS mediation + OS sandbox + apply journal  
+- Workflows must capability-gate optional ACP methods and respect RO seats for review-only personas  
+
+**Success:** user can cast a multi-agent “team” by name, write how they collaborate as a reusable workflow, and run that workflow from chat without hard-coding Grok=editor / Codex=reviewer only.
+
+**Related:** current pipeline editor/reviewer slots, plan → implement tickets, sticky sessions, `PIPELINE_STRATEGY.md`.
 
 ---
 
@@ -261,3 +311,7 @@ Flow:
 - Never silent branch mutation; user-initiated only
 
 **Success:** user can prepare the right branch without leaving UniChat, and always knows which branch agents are targeting.
+
+---
+
+**Updated:** 2026-08-06 — added #15 Personas + custom multi-agent workflows.
