@@ -1,0 +1,384 @@
+import { z } from "zod";
+
+/** Durable run states — see DESIGN.md §10 */
+export const RunStateSchema = z.enum([
+  "created",
+  "baselining",
+  "isolating",
+  "editing",
+  "testing",
+  "reviewing",
+  "revising",
+  "verifying",
+  "awaiting_approval",
+  /** Max revision budget hit; waiting for user to approve more cycles. */
+  "awaiting_more_cycles",
+  /** Permission dialog timed out or agent blocked on permission — resume same stage. */
+  "awaiting_permission",
+  "applying",
+  "verifying_destination",
+  "completed",
+  "failed",
+  "cancelled",
+  "quarantined",
+]);
+export type RunState = z.infer<typeof RunStateSchema>;
+
+export type BaselineMode = "include_local" | "from_head";
+
+export type RootAccess = "read-only" | "read-write";
+
+export interface WorkspaceRoot {
+  path: string;
+  access: RootAccess;
+  label?: string;
+}
+
+export interface FileState {
+  present: true;
+  type: "file" | "symlink";
+  mode: number;
+  contentHash: string;
+  blobRef?: string;
+  symlinkTarget?: string;
+  size: number;
+}
+
+export type FileStateOrAbsent = FileState | { present: false };
+
+export interface InventoryEntry {
+  path: string;
+  state: FileState;
+}
+
+export interface Inventory {
+  baselineId: string;
+  rootLabel: string;
+  policyVersion: string;
+  gitHead?: string | null;
+  entries: Map<string, FileState>;
+}
+
+export interface PatchEntry {
+  path: string;
+  fromPath?: string;
+  before: FileStateOrAbsent;
+  after: FileStateOrAbsent;
+}
+
+export interface PatchBundle {
+  schemaVersion: 1;
+  baselineId: string;
+  resultTreeId: string;
+  runId: string;
+  roundId: number;
+  policyVersion: string;
+  createdAt: string;
+  entries: PatchEntry[];
+}
+
+export type AgentRole = "primary" | "reviewer" | "custom";
+
+/** Launch recipe for an ACP agent process. */
+export interface AgentConfig {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  role: AgentRole;
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
+/** Generic session option value (mirrors ACP session config options). */
+export type SessionOptionValue = string | number | boolean | string[] | null;
+
+/**
+ * User-facing agent profile: launch + role eligibility + saved defaults.
+ * Option keys come from ACP session config options when the agent exposes them.
+ */
+export interface AgentProfile {
+  id: string;
+  name: string;
+  source: "builtin" | "user";
+  enabled: boolean;
+  /** Roles this agent may fill in the pipeline. */
+  rolesAllowed: Array<"primary" | "reviewer">;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  /** Default ACP session config option values (model, thought_level, mode, …). */
+  configDefaults: Record<string, SessionOptionValue>;
+  /**
+   * Cached selectors for Settings UI (models, thinking levels, ACP options).
+   * Refreshed by probe / GET models.
+   */
+  catalog?: {
+    fetchedAt: string;
+    source: "cli" | "acp" | "mixed" | "none";
+    models: Array<{ id: string; name: string; description?: string; default?: boolean }>;
+    reasoningLevels: Array<{
+      id: string;
+      name: string;
+      description?: string;
+      default?: boolean;
+    }>;
+    options: Array<{
+      id: string;
+      name: string;
+      category?: string;
+      type: "select" | "text" | "boolean";
+      currentValue?: SessionOptionValue;
+      options?: Array<{ id: string; name: string; description?: string; default?: boolean }>;
+      source: "acp" | "cli" | "known";
+    }>;
+    defaultModel?: string;
+    defaultReasoning?: string;
+    error?: string;
+  };
+  /** Last probe snapshot (optional). */
+  lastProbe?: {
+    at: string;
+    ok: boolean;
+    protocolVersion?: number;
+    implementation?: { name?: string; version?: string };
+    error?: string;
+    configOptionIds?: string[];
+  };
+}
+
+/**
+ * User-facing intent modes (stabilization).
+ * Legacy: full→change, fast→change (skipReview), plan→plan action, implement→change+ticket
+ */
+export type ConversationMode =
+  | "auto"
+  | "ask"
+  | "change"
+  | "plan"
+  | "implement"
+  | "full"
+  | "fast";
+
+/** Accurate run outcome for UX (not overloaded "completed"). */
+export type RunOutcome =
+  | "answered"
+  | "no_changes"
+  | "changes_ready"
+  | "applied"
+  | "failed"
+  | "quarantined"
+  | "awaiting_more_cycles"
+  | "awaiting_permission"
+  | "cancelled";
+
+export type TicketStatus =
+  | "queued"
+  | "in_progress"
+  | "review"
+  | "done"
+  | "blocked";
+
+export interface PlanTicket {
+  id: string;
+  title: string;
+  description: string;
+  status: TicketStatus;
+  owner?: "editor" | "reviewer";
+  activity?: string;
+  runId?: string;
+}
+
+export interface ConversationPlan {
+  goals: string[];
+  risks: string[];
+  steps: string[];
+  openQuestions: string[];
+  tickets: PlanTicket[];
+  rawText: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Ticket currently being implemented (implement mode). */
+  activeTicketId?: string;
+}
+
+export interface PipelineSettings {
+  editorAgentId: string;
+  reviewerAgentId: string | null;
+  maxRounds: number;
+  autoApplyDefault: boolean;
+  defaultTestCommand: string;
+  defaultBaselineMode: BaselineMode;
+  defaultFolder: string;
+  /** Default conversation mode for new chats. */
+  defaultMode: ConversationMode;
+  /** When true, Change mode skips second-agent review (was "Fast"). */
+  skipReviewDefault?: boolean;
+  /** When true, agent permission prompts are auto-allowed (not recommended). */
+  autoApprovePermissions?: boolean;
+}
+
+export interface AppSettings {
+  pipeline: PipelineSettings;
+  agents: AgentProfile[];
+  updatedAt: string;
+}
+
+export interface Finding {
+  severity: "blocking" | "high" | "medium" | "low" | "info";
+  path?: string;
+  message: string;
+}
+
+export interface ReviewResult {
+  status: "aligned" | "needs_attention" | "blocked" | "malformed";
+  summary: string;
+  findings: Finding[];
+  reviewedTreeId?: string;
+  rawText: string;
+}
+
+export interface GateResult {
+  ok: boolean;
+  name: string;
+  detail: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  conversationId: string;
+  runId?: string;
+  roundId?: number;
+  kind: string;
+  actor: "user" | "grok" | "codex" | "system" | "orchestrator";
+  summary: string;
+  payload?: unknown;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  roots: WorkspaceRoot[];
+  baselineMode: BaselineMode;
+  /** Per-conversation mode override (wishlist). */
+  mode?: ConversationMode;
+  plan?: ConversationPlan;
+}
+
+/** Pipeline checkpoint for stage retry (see docs/PIPELINE_STRATEGY.md). */
+export type CheckpointStage =
+  | "c0_intent"
+  | "c1_isolation"
+  | "c2_editor"
+  | "c3_tests"
+  | "c4_patch"
+  | "c5_review"
+  | "c6_gates"
+  | "c7_outcome";
+
+export interface RunCheckpoint {
+  stage: CheckpointStage;
+  isolationPath?: string;
+  baselineId?: string;
+  resultTreeId?: string;
+  patchBundlePath?: string;
+  changeCount?: number;
+  lastEditorText?: string;
+  lastReviewSummary?: string;
+  workDir?: string;
+  retryable?: boolean;
+  retryStage?: "editor" | "review" | "full";
+  errorClass?:
+    | "transient"
+    | "content"
+    | "permanent"
+    | "apply"
+    | "permission_timeout"
+    | "apply_conflict";
+  attempts?: Record<string, number>;
+  /** Set when paused for more revision cycles (user approval). */
+  pendingMoreCycles?: boolean;
+  lastHandoff?: {
+    route: string;
+    iterate: boolean;
+    feedback?: string;
+  };
+  baselineInventoryPath?: string;
+  blobRoot?: string;
+  taskContext?: TaskContext;
+}
+
+export interface RunRecord {
+  id: string;
+  conversationId: string;
+  state: RunState;
+  baselineMode: BaselineMode;
+  baselineId?: string;
+  resultTreeId?: string;
+  isolationPath?: string;
+  destinationRoot: string;
+  prompt: string;
+  testCommand?: string;
+  maxRounds: number;
+  currentRound: number;
+  error?: string;
+  patchBundlePath?: string;
+  journalPath?: string;
+  rollbackPath?: string;
+  autoApply: boolean;
+  checkpoint?: RunCheckpoint;
+  /** Structured task context for reviewer (never just the last user token). */
+  taskContext?: TaskContext;
+  outcome?: RunOutcome;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Full task specification carried through the run for all agents. */
+export interface TaskContext {
+  userIntent: string;
+  mode: ConversationMode;
+  ticketId?: string;
+  ticketTitle?: string;
+  ticketDescription?: string;
+  planGoals?: string[];
+  acceptanceNotes?: string;
+  lastReviewFeedback?: string;
+}
+
+export interface ConversationEpoch {
+  conversationId: string;
+  destinationRoot: string;
+  baselineMode: BaselineMode;
+  isolationPath: string;
+  baselineId: string;
+  workDir: string;
+  /** Absolute path to immutable baseline-inventory.json */
+  baselineInventoryPath?: string;
+  /** Absolute path to blob store for this epoch */
+  blobRoot?: string;
+  generation: number;
+  updatedAt: string;
+}
+
+export interface SessionBinding {
+  conversationId: string;
+  role: "editor" | "reviewer";
+  agentId: string;
+  acpSessionId: string;
+  cwd: string;
+  status: "live" | "closed" | "resumable";
+  updatedAt: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface AcpCapabilities {
+  protocolVersion: number | string;
+  agentCapabilities?: Record<string, unknown>;
+  authMethods?: Array<{ id: string; name?: string }>;
+  implementation?: { name?: string; version?: string };
+  raw: unknown;
+}

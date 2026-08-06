@@ -1,0 +1,315 @@
+# Decision log
+
+Record of architectural decisions and rejected approaches. Newest first within each section.
+
+---
+
+## D031 — Chat-first UX with contextual pipeline disclosure
+
+**Decision:** UniChat presents user/assistant conversation as the primary surface. Pipeline events reduce into a contextual run card; review opens on demand; mode, model, path, retry, and apply controls appear only when relevant.
+
+**Why:** A permanent orchestration control panel makes users reason about internal stages, creates disabled-button clutter, and obscures whether edits are isolated, ready, or applied. Progressive disclosure preserves technical evidence without making it the product’s default mental model.
+
+**Status:** Accepted and implemented in the web UI on 2026-08-04. UX contract: [DESIGN.md §11.7](./DESIGN.md#117-chat-first-ux-contract).
+
+---
+
+## D001 — UniChat is an ACP client, not an agent rewrite
+
+**Decision:** Orchestrate Grok/Codex (and others) as ACP subprocesses.  
+
+**Why:** Both ecosystems already speak ACP (Grok natively; Codex via adapter). Reimplementing agents is out of scope.  
+
+**Status:** Accepted.
+
+---
+
+## D002 — Multi-agent loop is UniChat-owned
+
+**Decision:** ACP does not define agent↔agent messaging; UniChat routes turns and owns stop conditions.  
+
+**Why:** Protocol is client↔agent only.  
+
+**Status:** Accepted.
+
+---
+
+## D003 — Reject plan-then-apply multi-agent flow
+
+**Rejected:** Grok describes changes → Codex approves description → Grok applies later.  
+
+**Why:** Applied code can diverge from what was reviewed.  
+
+**Accepted instead:** Grok edits isolation → test → Codex reviews **actual** tree/diff → revise → **required** final verify → apply from patch bundle.  
+
+**Status:** Accepted (critical).
+
+---
+
+## D004 — Isolated workspace per run
+
+**Decision:** Temporary isolation (worktree/snapshot materialization); apply only after approval.  
+
+**Why:** Avoid overwriting user dirt, shell side effects, cancel partials, parallel write races.  
+
+**Status:** Accepted.
+
+---
+
+## D005 — No hardlinks for writable project files; no live `.git` copy
+
+**Decision:** CoW/reflink or full copy only. Disposable worktree + overlay or scratch repo from snapshot.  
+
+**Why:** Hardlinks mutate user files on agent write. Copying `.git` couples/corrupts live Git state.  
+
+**Status:** Accepted (precise correction).
+
+---
+
+## D006 — ACP roots are not a security boundary
+
+**Decision:** Canonicalize, client-gate FS, OS-sandbox direct tools, per-root RO/RW.  
+
+**Why:** Spec scope + agents with direct FS/shell can escape root lists.  
+
+**Status:** Accepted.
+
+---
+
+## D007 — Authoritative diff is inventory/patch bundle
+
+**Decision:** ACP write events are telemetry only.  
+
+**Why:** Shell/other writers bypass ACP FS methods.  
+
+**Status:** Accepted.
+
+---
+
+## D008 — Patch entries self-contained (before + after)
+
+**Decision:** Every entry carries full preconditions and postconditions; renames need source and dest preconditions.  
+
+**Why:** Apply concurrency checks and recovery need exact expected live state.  
+
+**Status:** Accepted.
+
+---
+
+## D009 — Apply is journaled/recoverable, not atomic
+
+**Decision:** WAL journal, rollback bundle, lock, idempotent recovery, quarantine. No recursive directory wipe.  
+
+**Why:** Multi-file FS updates are not generally atomic; overclaiming “atomic” is dangerous.  
+
+**Status:** Accepted.
+
+---
+
+## D010 — Path-scoped concurrency at apply
+
+**Decision:** Conflict when live ≠ `before` on a bundle path; unrelated user edits elsewhere should not block.  
+
+**Why:** Whole-tree freeze is hostile UX.  
+
+**Status:** Accepted (MVP may still abort whole apply if any path conflicts).
+
+---
+
+## D011 — Baseline modes for dirty repos
+
+**Decision:** Explicit `include_local` vs `from_head`.  
+
+**Why:** Worktree-at-HEAD drops staged/unstaged/untracked.  
+
+**Status:** Accepted.
+
+---
+
+## D012 — Policy-filtered “exact” workspace
+
+**Decision:** Include policy + secret denylist + ignore rules; not every byte under the folder.  
+
+**Why:** Size, secrets, noise (`node_modules`).  
+
+**Status:** Accepted.
+
+---
+
+## D013 — ACP v1 pin + capability gates
+
+**Decision:** Negotiate version; gate optional methods; reject unsupported cleanly.  
+
+**Why:** v2 draft changes semantics; optional methods must not be assumed.  
+
+**Status:** Accepted.
+
+---
+
+## D014 — Pin adapter/SDK; no production `npx -y`
+
+**Decision:** Vendor/pin `@agentclientprotocol/codex-acp` and SDK.  
+
+**Why:** Reproducible runtime; npx floats versions.  
+
+**Status:** Accepted.
+
+---
+
+## D015 — codex-acp attribution
+
+**Decision:** Describe as **ACP project’s Codex adapter**, not OpenAI-official.  
+
+**Why:** Accuracy.  
+
+**Status:** Accepted.
+
+---
+
+## D016 — Grok `--no-auto-update` in automated mode
+
+**Decision:** Disable background updates during harness/product agent runs.  
+
+**Why:** Mid-run binary/behavior drift.  
+
+**Status:** Accepted.
+
+---
+
+## D017 — Conditional authentication
+
+**Decision:** Authenticate only when methods/state require it.  
+
+**Why:** Unconditional auth is wrong lifecycle.  
+
+**Status:** Accepted.
+
+---
+
+## D018 — Secrets in credential store
+
+**Decision:** Registry holds references, not raw keys.  
+
+**Why:** Security hygiene.  
+
+**Status:** Accepted.
+
+---
+
+## D019 — Deterministic gates over model JSON consensus
+
+**Decision:** Schema, findings, tests, reviewed tree id, final hash stability, explicit failure modes.  
+
+**Why:** Models omit/malform/prematurely claim aligned.  
+
+**Status:** Accepted.
+
+---
+
+## D020 — Replay: messageId is message; full load replace
+
+**Decision:** Do not upsert chunks by messageId as complete messages. On successful `session/load`, buffer → reduce entities → atomic replace. Mid-load failure keeps previous projection.  
+
+**Why:** Optional ids; chunk streams; sequence renumbering; partial load corruption.  
+
+**Status:** Accepted.
+
+---
+
+## D021 — UniChat timeline independent of agent replay
+
+**Decision:** Orchestrator audit trail never rebuilt from ACP replay.  
+
+**Why:** Gates, bundles, apply are product truth.  
+
+**Status:** Accepted.
+
+---
+
+## D022 — Codex read-only at OS/FS level
+
+**Decision:** Mount/sandbox RO + client write deny; soft mode insufficient.  
+
+**Why:** Reviewer must not mutate state under review.  
+
+**Status:** Accepted.
+
+---
+
+## D023 — Tests in same sandbox; post-review dirt fails gate
+
+**Decision:** Tests are untrusted; hash drift after review fails or re-reviews.  
+
+**Why:** Tests can write files/network.  
+
+**Status:** Accepted.
+
+---
+
+## D024 — Durable run state machine
+
+**Decision:** Persist editing/reviewing/applying/quarantined/etc. for recovery.  
+
+**Why:** Restart mid-apply is dangerous without journal state.  
+
+**Status:** Accepted.
+
+---
+
+## D025 — Implementation order
+
+**Decision:** Harness → isolation → single-agent → apply → Codex → loop → persistence → UI → registry/parallel last.  
+
+**Why:** UI/multi-agent before isolation encodes the wrong model.  
+
+**Status:** Accepted.
+
+---
+
+## D026 — Parallel multi-agent
+
+**Decision:** Deferred; when added, **separate isolations only**.  
+
+**Why:** Shared writers race.  
+
+**Status:** Accepted.
+
+---
+
+## D027 — Documentation before scaffold
+
+**Decision:** Capture full design + memory in-repo before coding orchestrator.  
+
+**Why:** Prevent agents/humans from re-deriving or regressing closed decisions.  
+
+**Status:** Accepted (this doc set).
+
+---
+
+## D028 — Checkpoints + stage retry (no wasted effort)
+
+**Decision:** Runs persist checkpoints (C0–C7). Transient agent failures retry the **same stage** with isolation/patch/editor text preserved. User/API can `retry` a failed run from `review` \| `editor` \| `full`. Full restart is never automatic.
+
+**Why:** Reviewer timeout after a successful edit must not burn isolation + editor cost.
+
+**Status:** Accepted. Spec: [PIPELINE_STRATEGY.md](./PIPELINE_STRATEGY.md).
+
+---
+
+## D029 — Sticky ACP sessions + epoch + `/reset`
+
+**Decision:** Per conversation, keep sticky ACP sessions (editor/reviewer) within an **epoch** (same folder, baseline mode, isolation generation). Hard boundaries (apply success, folder/model change, `/reset`) invalidate epoch and force `session/new`. Slash `/reset` drops all configured ACP bindings for that conversation.
+
+**Why:** Input-cache pricing and multi-turn quality require continued sessions; `/reset` is the user-facing cold start.
+
+**Status:** Accepted. Spec: [PIPELINE_STRATEGY.md](./PIPELINE_STRATEGY.md).
+
+---
+
+## D030 — Agent-driven iteration; maxRounds is a ceiling
+
+**Decision:** Reviewer (and tests/gates) decide whether to iterate. Happy path is **one** editor→reviewer cycle. `maxRounds` caps revision cycles only. File-changing runs cannot skip reviewer when one is configured. Zero-diff Q&A may soft-fail review and still surface `final_reply`.
+
+**Why:** Forced N-round loops waste cost; agents should signal `approve` vs `request_revision`.
+
+**Status:** Accepted. Spec: [PIPELINE_STRATEGY.md](./PIPELINE_STRATEGY.md).

@@ -1,0 +1,2182 @@
+const $ = (id) => document.getElementById(id);
+
+let currentConversationId = null;
+let lastAwaitingRunId = null;
+let lastFailedRunId = null;
+let lastRetryStage = null;
+let lastAwaitingCyclesRunId = null;
+let lastDiffRunId = null;
+let currentDiff = null;
+let selectedDiffPath = null;
+let currentPlan = null;
+let chatMode = "auto";
+let planRunIds = new Set();
+/** In-flight run id for Stop. */
+let activeRunId = null;
+let agentContext = null;
+let showProcessDetails = false;
+let processDismissed = false;
+let processEvents = [];
+let running = false;
+let appSettings = null;
+let settingsDirty = false;
+/** Folder for the active chat (conversation root or remembered default). */
+let activeFolder = "";
+
+const FOLDER_LS_KEY = "unichat.activeFolder";
+
+/** Fallback agents when API is unavailable (still show Settings → Agents). */
+const BUILTIN_AGENTS_FALLBACK = [
+  {
+    id: "grok",
+    name: "Grok Build",
+    source: "builtin",
+    enabled: true,
+    rolesAllowed: ["primary", "reviewer"],
+    command: "grok",
+    args: ["--no-auto-update", "agent", "stdio"],
+    configDefaults: {},
+  },
+  {
+    id: "codex",
+    name: "Codex CLI (ACP)",
+    source: "builtin",
+    enabled: true,
+    rolesAllowed: ["reviewer"],
+    command: "codex-acp",
+    args: [],
+    configDefaults: {},
+  },
+];
+
+function defaultAppSettings() {
+  return {
+    pipeline: {
+      editorAgentId: "grok",
+      reviewerAgentId: "codex",
+      maxRounds: 5,
+      autoApplyDefault: false,
+      defaultTestCommand: "",
+      defaultBaselineMode: "include_local",
+      defaultFolder: "",
+    },
+    agents: BUILTIN_AGENTS_FALLBACK.map((a) => ({ ...a, configDefaults: {} })),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function ensureAgents(settings) {
+  if (!settings) return defaultAppSettings();
+  if (!Array.isArray(settings.agents) || settings.agents.length === 0) {
+    settings.agents = BUILTIN_AGENTS_FALLBACK.map((a) => ({
+      ...a,
+      configDefaults: {},
+    }));
+  }
+  if (!settings.pipeline) settings.pipeline = defaultAppSettings().pipeline;
+  return settings;
+}
+
+/** Chat: user + final editor reply (+ terminal notices). No intermediate Grok/Codex. */
+const CHAT_KINDS = new Set([
+  "user_prompt",
+  "final_reply",
+  "draft_reply",
+  "failed",
+  "apply_conflict",
+  "quarantined",
+  "session_reset",
+]);
+
+const PIPELINE_KINDS = new Set([
+  "completed",
+  "cancelled",
+  "apply_done",
+  "retry_start",
+  "awaiting_more_cycles",
+  "more_cycles_approved",
+  "plan_ready",
+  "ticket_progress",
+  "mode",
+  "awaiting_approval",
+  "awaiting_permission",
+]);
+
+const TOKEN_LS_KEY = "unichat.apiToken";
+let apiToken = localStorage.getItem(TOKEN_LS_KEY) || "";
+
+function authHeaders(extra = {}) {
+  const h = { "Content-Type": "application/json", ...extra };
+  if (apiToken) {
+    h.Authorization = `Bearer ${apiToken}`;
+    h["X-Unichat-Token"] = apiToken;
+  }
+  return h;
+}
+
+async function ensureApiToken() {
+  try {
+    const res = await fetch("/api/auth/status");
+    const data = await res.json();
+    if (data.token) {
+      apiToken = data.token;
+      localStorage.setItem(TOKEN_LS_KEY, apiToken);
+      document.cookie = `unichat_token=${encodeURIComponent(apiToken)}; path=/; SameSite=Strict`;
+    }
+  } catch {
+    /* offline */
+  }
+}
+
+async function api(path, opts = {}) {
+  if (!apiToken) await ensureApiToken();
+  const res = await fetch(path, {
+    headers: authHeaders(opts.headers || {}),
+    ...opts,
+  });
+  if (!res.ok && !res.headers.get("content-type")?.includes("ndjson")) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res;
+}
+
+function showPermissionModal(request) {
+  const modal = $("perm-modal");
+  if (!modal || !request) return;
+  modal.hidden = false;
+  $("perm-title").textContent = request.title || "Agent needs permission";
+  const who = [request.agentId, request.sessionId].filter(Boolean).join(" · ");
+  $("perm-detail").textContent =
+    (request.detail || "The agent is requesting elevated tool access.") +
+    (who ? `\n\n${who}` : "") +
+    "\n\nDeny keeps the session safer; Allow only if you trust this action.";
+  const box = $("perm-options");
+  box.innerHTML = "";
+  const options = request.options || [
+    { optionId: "allow", name: "Allow" },
+    { optionId: "deny", name: "Deny" },
+  ];
+  for (const opt of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = /deny|reject|cancel/i.test(opt.optionId + (opt.name || ""))
+      ? "ghost"
+      : "primary";
+    btn.textContent = opt.name || opt.optionId;
+    btn.addEventListener("click", () => resolvePermission(request.id, opt.optionId));
+    box.appendChild(btn);
+  }
+  $("perm-deny").onclick = () => resolvePermission(request.id, null);
+}
+
+async function resolvePermission(id, optionId) {
+  try {
+    await api(`/api/permissions/${encodeURIComponent(id)}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ optionId }),
+    });
+  } catch (e) {
+    $("status").textContent = String(e.message || e);
+  }
+  if ($("perm-modal")) $("perm-modal").hidden = true;
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function normalizeMarkdownSource(src) {
+  let t = String(src ?? "").replace(/\r\n/g, "\n");
+  t = t.replace(/([^\n])(#{1,4}\s)/g, "$1\n\n$2");
+  t = t.replace(/([^\n|])\n(\|[^\n]+\|)/g, "$1\n\n$2");
+  t = t.replace(/([^\n])```/g, "$1\n```");
+  return t;
+}
+
+function renderMarkdown(src) {
+  const text = normalizeMarkdownSource(src);
+  if (!text.trim()) return "";
+
+  const fences = [];
+  let work = text.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const i = fences.length;
+    fences.push(
+      `<pre><code class="language-${escapeHtml(lang || "text")}">${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`,
+    );
+    return `\u0000FENCE${i}\u0000`;
+  });
+
+  work = work.replace(/(^|\n)(\{[\s\S]{20,}\})(?=\n|$)/g, (m, pre, json) => {
+    try {
+      JSON.parse(json);
+      const i = fences.length;
+      fences.push(`<pre><code class="language-json">${escapeHtml(json)}</code></pre>`);
+      return `${pre}\u0000FENCE${i}\u0000`;
+    } catch {
+      return m;
+    }
+  });
+
+  work = escapeHtml(work);
+  const lines = work.split("\n");
+  const out = [];
+  let inUl = false;
+  let inOl = false;
+  let inBq = false;
+  let inTable = false;
+  let para = [];
+
+  const closeLists = () => {
+    if (inUl) {
+      out.push("</ul>");
+      inUl = false;
+    }
+    if (inOl) {
+      out.push("</ol>");
+      inOl = false;
+    }
+  };
+  const closeBq = () => {
+    if (inBq) {
+      out.push("</blockquote>");
+      inBq = false;
+    }
+  };
+  const closeTable = () => {
+    if (inTable) {
+      out.push("</tbody></table>");
+      inTable = false;
+    }
+  };
+  const flushPara = () => {
+    if (!para.length) return;
+    out.push(`<p>${inline(para.join(" "))}</p>`);
+    para = [];
+  };
+  const inline = (s) => {
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    s = s.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, "$1<em>$2</em>");
+    s = s.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+    );
+    return s;
+  };
+
+  for (const raw of lines) {
+    const fenceMatch = raw.match(/^\u0000FENCE(\d+)\u0000$/);
+    if (fenceMatch) {
+      flushPara();
+      closeLists();
+      closeBq();
+      closeTable();
+      out.push(fences[Number(fenceMatch[1])]);
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(raw)) {
+      flushPara();
+      closeLists();
+      closeBq();
+      closeTable();
+      out.push("<hr />");
+      continue;
+    }
+    const hm = raw.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      flushPara();
+      closeLists();
+      closeBq();
+      closeTable();
+      const level = hm[1].length;
+      out.push(`<h${level}>${inline(hm[2])}</h${level}>`);
+      continue;
+    }
+    if (/^&gt;\s?/.test(raw)) {
+      flushPara();
+      closeLists();
+      closeTable();
+      if (!inBq) {
+        out.push("<blockquote>");
+        inBq = true;
+      }
+      out.push(`<p>${inline(raw.replace(/^&gt;\s?/, ""))}</p>`);
+      continue;
+    }
+    closeBq();
+
+    if (/^\|(.+)\|$/.test(raw.trim())) {
+      flushPara();
+      closeLists();
+      const cells = raw.trim().slice(1, -1).split("|").map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+      if (!inTable) {
+        out.push("<table><thead><tr>");
+        for (const c of cells) out.push(`<th>${inline(c)}</th>`);
+        out.push("</tr></thead><tbody>");
+        inTable = true;
+      } else {
+        out.push("<tr>");
+        for (const c of cells) out.push(`<td>${inline(c)}</td>`);
+        out.push("</tr>");
+      }
+      continue;
+    }
+    closeTable();
+
+    const ulm = raw.match(/^\s*[-*+]\s+(.+)$/);
+    if (ulm) {
+      flushPara();
+      closeBq();
+      closeTable();
+      if (inOl) {
+        out.push("</ol>");
+        inOl = false;
+      }
+      if (!inUl) {
+        out.push("<ul>");
+        inUl = true;
+      }
+      out.push(`<li>${inline(ulm[1])}</li>`);
+      continue;
+    }
+    const olm = raw.match(/^\s*\d+\.\s+(.+)$/);
+    if (olm) {
+      flushPara();
+      closeBq();
+      closeTable();
+      if (inUl) {
+        out.push("</ul>");
+        inUl = false;
+      }
+      if (!inOl) {
+        out.push("<ol>");
+        inOl = true;
+      }
+      out.push(`<li>${inline(olm[1])}</li>`);
+      continue;
+    }
+    closeLists();
+    if (!raw.trim()) {
+      flushPara();
+      continue;
+    }
+    if (raw.includes("\u0000FENCE")) {
+      flushPara();
+      out.push(raw.replace(/\u0000FENCE(\d+)\u0000/g, (_, i) => fences[Number(i)]));
+      continue;
+    }
+    para.push(raw);
+  }
+  flushPara();
+  closeLists();
+  closeBq();
+  closeTable();
+  return out.join("\n");
+}
+
+function formatTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function payloadFullText(ev) {
+  const p = ev?.payload;
+  if (p && typeof p === "object" && typeof p.fullText === "string" && p.fullText.length) {
+    return p.fullText;
+  }
+  return ev?.summary ?? "";
+}
+
+function isChatEvent(ev) {
+  if (!ev) return false;
+  if (ev.kind === "user_prompt" || ev.actor === "user") return true;
+  if (
+    ev.kind === "final_reply" &&
+    (chatMode === "plan" ||
+      planRunIds.has(ev.runId) ||
+      (currentPlan?.tickets?.length &&
+        /["']goals["']\s*:/.test(payloadFullText(ev)) &&
+        /["']tickets["']\s*:/.test(payloadFullText(ev))))
+  ) {
+    return false;
+  }
+  if (CHAT_KINDS.has(ev.kind)) return true;
+  if (PIPELINE_KINDS.has(ev.kind)) return false;
+  if (ev.payload && typeof ev.payload === "object" && ev.payload.chatVisible === true) {
+    return true;
+  }
+  return false;
+}
+
+function roleLabel(ev) {
+  if (ev.actor === "user" || ev.kind === "user_prompt") return "You";
+  if (ev.kind === "final_reply" || ev.kind === "draft_reply") {
+    return "UniChat";
+  }
+  if (ev.kind === "failed") return "Error";
+  if (ev.kind === "awaiting_more_cycles") return "Needs your approval";
+  return "System";
+}
+
+function bubbleClass(ev) {
+  if (ev.actor === "user" || ev.kind === "user_prompt") return "msg user";
+  if (ev.kind === "final_reply" || ev.kind === "draft_reply")
+    return "msg agent grok";
+  if (ev.kind === "failed") return "msg system error";
+  if (ev.kind === "awaiting_more_cycles") return "msg system";
+  return "msg system";
+}
+
+function appendChatBubble(root, ev, { scroll = true } = {}) {
+  const text =
+    ev.actor === "user" || ev.kind === "user_prompt"
+      ? ev.summary || ""
+      : payloadFullText(ev);
+  const div = document.createElement("div");
+  div.className = bubbleClass(ev);
+  div.dataset.eventId = ev.id || "";
+  div.dataset.kind = ev.kind || "";
+  div.innerHTML = `
+    <div class="msg-meta">
+      <span class="role">${escapeHtml(roleLabel(ev))}</span>
+      <span class="time">${escapeHtml(formatTime(ev.createdAt))}</span>
+    </div>
+    <div class="bubble md">${renderMarkdown(text)}</div>
+  `;
+  root.appendChild(div);
+  if (scroll) root.scrollTop = root.scrollHeight;
+  return div;
+}
+
+function setEmptyTimeline(root) {
+  root.innerHTML = `
+    <div class="timeline-empty">
+      <div class="empty-icon">✦</div>
+      <h3>What would you like to do?</h3>
+      <p>Ask about the codebase or describe a change. UniChat will choose the safest path and keep edits isolated until you approve them.</p>
+      <div class="empty-suggestions">
+        <button type="button" class="empty-suggestion" data-suggestion="Explain how this project is structured">Explain this codebase</button>
+        <button type="button" class="empty-suggestion" data-suggestion="Investigate a bug in ">Investigate a bug</button>
+        <button type="button" class="empty-suggestion" data-suggestion="Make a plan for ">Create a plan</button>
+        <button type="button" class="empty-suggestion" data-suggestion="Implement ">Make a change</button>
+      </div>
+    </div>
+  `;
+  root.querySelectorAll("[data-suggestion]").forEach((button) => {
+    button.addEventListener("click", () => {
+      $("prompt").value = button.dataset.suggestion || "";
+      autoGrowPrompt();
+      $("prompt").focus();
+    });
+  });
+}
+
+function renderTimeline(events) {
+  const root = $("timeline");
+  root.innerHTML = "";
+  processEvents = [];
+
+  if (!events.length) {
+    setEmptyTimeline(root);
+    updateProcessUI();
+    return;
+  }
+
+  const chat = [];
+  for (const ev of events) {
+    if (isChatEvent(ev)) chat.push(ev);
+    else processEvents.push(ev);
+  }
+
+  if (!chat.length) setEmptyTimeline(root);
+  else {
+    for (const ev of chat) appendChatBubble(root, ev, { scroll: false });
+    root.scrollTop = root.scrollHeight;
+  }
+  // The process is progressive disclosure: visible while running, or when opened explicitly.
+  updateProcessUI(running);
+}
+
+function updateProcessUI(isRunning = running) {
+  const activity = $("activity");
+  const log = $("process-log");
+  const label = $("activity-label");
+  const btnToggle = $("btn-toggle-process");
+  const btnShow = $("btn-show-process");
+  const pulse = $("activity-pulse");
+
+  const hasProcess = processEvents.length > 0 || isRunning;
+
+  const shouldShow = isRunning || showProcessDetails;
+  if (!hasProcess || processDismissed || !shouldShow) {
+    activity.hidden = true;
+    btnShow.hidden = !hasProcess;
+    return;
+  }
+
+  activity.hidden = false;
+  btnShow.hidden = true;
+  pulse.classList.toggle("idle", !isRunning);
+  label.textContent = isRunning
+    ? "Working in an isolated copy…"
+    : `${processEvents.length} process step${processEvents.length === 1 ? "" : "s"}`;
+
+  log.hidden = !showProcessDetails;
+  btnToggle.textContent = showProcessDetails ? "Hide details" : "Show details";
+
+  if (showProcessDetails) {
+    log.innerHTML = processEvents
+      .map(
+        (ev) =>
+          `<div class="line"><span class="tag">${escapeHtml(ev.actor)}/${escapeHtml(ev.kind)}</span><span>${escapeHtml(ev.summary)}</span></div>`,
+      )
+      .join("");
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+function appendProcessEvent(ev) {
+  processEvents.push(ev);
+  // New activity should re-open a dismissed panel while a run is live
+  if (running) processDismissed = false;
+  updateProcessUI(true);
+}
+
+/* —— Navigation —— */
+function showView(view) {
+  const isChat = view === "chat";
+  $("view-chat").hidden = !isChat;
+  $("view-settings").hidden = isChat;
+  $("sidebar-chat").hidden = !isChat;
+  $("sidebar-settings").hidden = isChat;
+  $("nav-chat").classList.toggle("active", isChat);
+  $("nav-settings").classList.toggle("active", !isChat);
+  if (!isChat) {
+    loadSettingsIntoForm().catch(console.error);
+  }
+}
+
+function showSettingsSection(section) {
+  for (const el of document.querySelectorAll(".settings-section")) {
+    el.hidden = el.dataset.section !== section;
+  }
+  for (const btn of document.querySelectorAll(".settings-nav")) {
+    btn.classList.toggle("active", btn.dataset.settingsSection === section);
+  }
+  const titles = {
+    general: "General defaults for new runs",
+    agents: "ACP agents, models, and option defaults",
+    pipeline: "Editor / reviewer slots and rounds",
+    workspace: "Isolation and safety notes",
+  };
+  $("settings-subtitle").textContent = titles[section] || "Settings";
+  if (section === "agents") {
+    ensureAgentCatalogs().catch(console.error);
+  }
+}
+
+/* —— Folder persistence —— */
+function readStoredFolder() {
+  try {
+    return (localStorage.getItem(FOLDER_LS_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredFolder(folder) {
+  const f = (folder || "").trim();
+  try {
+    if (f) localStorage.setItem(FOLDER_LS_KEY, f);
+  } catch {
+    /* */
+  }
+}
+
+function setActiveFolder(folder, { persistLocal = true, syncInputs = true } = {}) {
+  activeFolder = (folder || "").trim();
+  if (persistLocal && activeFolder) writeStoredFolder(activeFolder);
+  if (syncInputs) {
+    if ($("chat-folder")) $("chat-folder").value = activeFolder;
+    if ($("set-folder") && !currentConversationId) {
+      // keep settings fields aligned when setting default
+    }
+  }
+  const projectName = activeFolder
+    ? activeFolder.replace(/[\\/]+$/, "").split(/[\\/]/).pop()
+    : "Choose a project";
+  if ($("sidebar-project-name")) {
+    $("sidebar-project-name").textContent = projectName || "Choose a project";
+  }
+  if ($("sidebar-project-state")) {
+    $("sidebar-project-state").textContent = activeFolder
+      ? "Workspace protected"
+      : "Select a folder";
+  }
+  if (!currentConversationId && $("conv-meta")) {
+    $("conv-meta").textContent = activeFolder
+      ? projectName || "Project"
+      : "No project selected";
+  }
+  updateProjectBarHint();
+}
+
+function updateProjectBarHint() {
+  const hint = $("project-bar-hint");
+  if (!hint) return;
+  if (!activeFolder) {
+    hint.textContent = "Set once — reused for every new chat";
+  } else if (currentConversationId) {
+    hint.textContent = "This conversation’s project";
+  } else {
+    hint.textContent = "Default for new chats";
+  }
+}
+
+function workspaceFolder() {
+  // 1) value currently in chat project bar (user may have edited it)
+  const fromBar = ($("chat-folder")?.value || "").trim();
+  if (fromBar) return fromBar;
+  // 2) active conversation memory
+  if (activeFolder) return activeFolder;
+  // 3) saved settings default
+  const fromSettings = (appSettings?.pipeline?.defaultFolder || "").trim();
+  if (fromSettings) return fromSettings;
+  // 4) browser localStorage
+  return readStoredFolder();
+}
+
+async function rememberFolder(folder) {
+  const f = (folder || "").trim();
+  if (!f) return;
+  setActiveFolder(f, { persistLocal: true });
+  // Persist as app default so new conversations never re-ask.
+  try {
+    if (!appSettings) appSettings = defaultAppSettings();
+    appSettings.pipeline.defaultFolder = f;
+    const res = await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ pipeline: { defaultFolder: f } }),
+    });
+    appSettings = ensureAgents(await res.json());
+    if ($("set-folder")) $("set-folder").value = f;
+    if ($("set-folder-ws")) $("set-folder-ws").value = f;
+    $("project-bar-hint").textContent = "Saved as default";
+  } catch {
+    // localStorage still holds it even if API is down
+    $("project-bar-hint").textContent = "Saved on this browser";
+  }
+}
+
+/* —— Settings —— */
+async function loadSettingsIntoForm() {
+  try {
+    const res = await api("/api/settings");
+    appSettings = ensureAgents(await res.json());
+  } catch (e) {
+    console.warn("settings API unavailable, using builtins", e);
+    appSettings = ensureAgents(appSettings || defaultAppSettings());
+    $("settings-status").textContent =
+      "Settings API unavailable — showing built-in agents. Restart UniChat server if this persists.";
+  }
+  settingsDirty = false;
+  const p = appSettings.pipeline;
+  $("set-folder").value = p.defaultFolder || activeFolder || "";
+  $("set-folder-ws").value = p.defaultFolder || activeFolder || "";
+  $("set-baseline").value = p.defaultBaselineMode || "include_local";
+  $("set-test-cmd").value = p.defaultTestCommand || "";
+  $("set-auto-apply").checked = !!p.autoApplyDefault;
+  $("set-max-rounds").value = String(p.maxRounds ?? 5);
+  if ($("set-default-mode"))
+    $("set-default-mode").value = normalizeMode(p.defaultMode || "auto");
+  if ($("set-skip-review"))
+    $("set-skip-review").checked = !!p.skipReviewDefault;
+  if ($("set-auto-approve-perms"))
+    $("set-auto-approve-perms").checked = !!p.autoApprovePermissions;
+  if (!currentConversationId && $("chat-mode")) {
+    $("chat-mode").value = normalizeMode(p.defaultMode || "auto");
+    chatMode = $("chat-mode").value;
+  }
+  renderAgentContext(null);
+
+  // Prefer remembered / conversation folder; fill project bar
+  if (!activeFolder) {
+    setActiveFolder(p.defaultFolder || readStoredFolder(), {
+      persistLocal: false,
+    });
+  } else if ($("chat-folder") && !$("chat-folder").value) {
+    $("chat-folder").value = activeFolder;
+  }
+
+  renderAgentCards();
+  fillPipelineSelects();
+  if (!$("settings-status").textContent.includes("unavailable")) {
+    $("settings-status").textContent = "";
+  }
+}
+
+function selectOptionHtml(agentId, optId, label, choices, current) {
+  const cur = current == null ? "" : String(current);
+  const opts = [
+    `<option value="">(default)</option>`,
+    ...choices.map((c) => {
+      const id = c.id || c.value || "";
+      const name = c.name || id;
+      const selected = id === cur ? " selected" : "";
+      return `<option value="${escapeHtml(id)}"${selected}>${escapeHtml(name)}</option>`;
+    }),
+  ];
+  return `<label>${escapeHtml(label)}
+    <select data-agent-opt="${escapeHtml(agentId)}" data-opt-id="${escapeHtml(optId)}">
+      ${opts.join("")}
+    </select>
+  </label>`;
+}
+
+function renderAgentOptionControls(agent) {
+  const defaults = agent.configDefaults || {};
+  const catalog = agent.catalog;
+  const parts = [];
+
+  if (catalog?.models?.length) {
+    parts.push(
+      selectOptionHtml(
+        agent.id,
+        "model",
+        "Model",
+        catalog.models,
+        defaults.model ?? catalog.defaultModel ?? "",
+      ),
+    );
+  }
+  if (catalog?.reasoningLevels?.length) {
+    parts.push(
+      selectOptionHtml(
+        agent.id,
+        "thought_level",
+        "Thinking / reasoning",
+        catalog.reasoningLevels,
+        defaults.thought_level ?? catalog.defaultReasoning ?? "",
+      ),
+    );
+  }
+
+  // Extra ACP select options (mode, etc.) not already rendered
+  const rendered = new Set(["model", "thought_level", "model_reasoning_effort"]);
+  for (const opt of catalog?.options || []) {
+    if (rendered.has(opt.id)) continue;
+    if (opt.type === "select" && opt.options?.length) {
+      parts.push(
+        selectOptionHtml(
+          agent.id,
+          opt.id,
+          opt.name || opt.id,
+          opt.options,
+          defaults[opt.id] ?? opt.currentValue ?? "",
+        ),
+      );
+      rendered.add(opt.id);
+    } else if (opt.type === "boolean") {
+      const checked =
+        defaults[opt.id] === true ||
+        defaults[opt.id] === "true" ||
+        opt.currentValue === true
+          ? " checked"
+          : "";
+      parts.push(`<label class="check-row">
+        <input type="checkbox" data-agent-opt="${escapeHtml(agent.id)}" data-opt-id="${escapeHtml(opt.id)}" data-opt-type="boolean"${checked} />
+        <span>${escapeHtml(opt.name || opt.id)}</span>
+      </label>`);
+      rendered.add(opt.id);
+    }
+  }
+
+  if (!parts.length) {
+    return `<p class="empty-opts">No model list yet. Click <strong>Refresh models</strong> or <strong>Probe</strong> to load from the CLI (no typing needed).</p>`;
+  }
+  const src = catalog?.source ? ` · source: ${catalog.source}` : "";
+  const when = catalog?.fetchedAt
+    ? ` · ${new Date(catalog.fetchedAt).toLocaleString()}`
+    : "";
+  return `
+    <div class="sidebar-section-label">Model & options${escapeHtml(src)}${escapeHtml(when)}</div>
+    ${parts.join("")}
+    ${catalog?.error ? `<p class="empty-opts">${escapeHtml(catalog.error)}</p>` : ""}
+  `;
+}
+
+function renderAgentCards() {
+  const root = $("agents-list");
+  if (!root) return;
+  appSettings = ensureAgents(appSettings || defaultAppSettings());
+  const agents = appSettings.agents;
+  root.innerHTML = "";
+  if (!agents.length) {
+    root.innerHTML =
+      `<p class="empty-opts">No agents configured. Built-ins should appear after a refresh — restart the UniChat server if empty.</p>`;
+    return;
+  }
+  for (const agent of agents) {
+    const card = document.createElement("div");
+    card.className = "agent-card";
+    const probe = agent.lastProbe;
+    let badge = `<span class="badge unknown">Not probed</span>`;
+    if (probe?.ok) badge = `<span class="badge ok">Connected</span>`;
+    else if (probe && !probe.ok) badge = `<span class="badge err">Probe failed</span>`;
+    else if (agent.catalog?.models?.length)
+      badge = `<span class="badge ok">Models loaded</span>`;
+
+    card.innerHTML = `
+      <div class="agent-card-head">
+        <div>
+          <h4>${escapeHtml(agent.name)} ${agent.enabled ? "" : "<span class='badge unknown'>Disabled</span>"}</h4>
+          <div class="agent-meta">${escapeHtml(agent.command)} ${escapeHtml((agent.args || []).join(" "))}</div>
+          <div class="agent-meta">roles: ${(agent.rolesAllowed || []).map(escapeHtml).join(", ")} · ${escapeHtml(agent.source)}</div>
+        </div>
+        ${badge}
+      </div>
+      <div class="agent-actions">
+        <button type="button" class="ghost" data-refresh-models="${escapeHtml(agent.id)}">Refresh models</button>
+        <button type="button" class="ghost" data-probe="${escapeHtml(agent.id)}">Probe</button>
+        <label class="check-row" style="margin:0">
+          <input type="checkbox" data-agent-enabled="${escapeHtml(agent.id)}" ${agent.enabled ? "checked" : ""} />
+          <span>Enabled</span>
+        </label>
+      </div>
+      <div class="agent-options">
+        ${renderAgentOptionControls(agent)}
+      </div>
+    `;
+    root.appendChild(card);
+  }
+
+  root.querySelectorAll("[data-probe]").forEach((btn) => {
+    btn.addEventListener("click", () => probeAgent(btn.getAttribute("data-probe")));
+  });
+  root.querySelectorAll("[data-refresh-models]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      refreshModels(btn.getAttribute("data-refresh-models")),
+    );
+  });
+  root.querySelectorAll("[data-agent-enabled]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      markDirty();
+    });
+  });
+  root.querySelectorAll("[data-agent-opt]").forEach((input) => {
+    input.addEventListener("change", () => markDirty());
+    input.addEventListener("input", () => markDirty());
+  });
+}
+
+function fillPipelineSelects() {
+  if (!appSettings) return;
+  const editor = $("set-editor");
+  const reviewer = $("set-reviewer");
+  const enabled = appSettings.agents.filter((a) => a.enabled);
+  editor.innerHTML = enabled
+    .filter((a) => (a.rolesAllowed || []).includes("primary") || a.id === "grok")
+    .map(
+      (a) =>
+        `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`,
+    )
+    .join("");
+  // always include all enabled as fallback
+  if (!editor.innerHTML) {
+    editor.innerHTML = enabled
+      .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
+      .join("");
+  }
+  reviewer.innerHTML =
+    `<option value="">None — skip review</option>` +
+    enabled
+      .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
+      .join("");
+  editor.value = appSettings.pipeline.editorAgentId;
+  reviewer.value = appSettings.pipeline.reviewerAgentId || "";
+}
+
+function markDirty() {
+  settingsDirty = true;
+  $("settings-status").textContent = "Unsaved changes";
+}
+
+function collectSettingsFromForm() {
+  if (!appSettings) return null;
+  const agents = appSettings.agents.map((a) => {
+    const enabledEl = document.querySelector(`[data-agent-enabled="${a.id}"]`);
+    const configDefaults = { ...(a.configDefaults || {}) };
+    document.querySelectorAll(`[data-agent-opt="${a.id}"]`).forEach((input) => {
+      const key = input.getAttribute("data-opt-id");
+      if (!key) return;
+      if (input.getAttribute("data-opt-type") === "boolean" || input.type === "checkbox") {
+        if (input.checked) configDefaults[key] = true;
+        else delete configDefaults[key];
+        return;
+      }
+      const val = String(input.value ?? "").trim();
+      if (val === "") delete configDefaults[key];
+      else configDefaults[key] = val;
+    });
+    return {
+      ...a,
+      enabled: enabledEl ? enabledEl.checked : a.enabled,
+      configDefaults,
+      catalog: a.catalog,
+    };
+  });
+  const folder = $("set-folder").value.trim() || $("set-folder-ws").value.trim();
+  return {
+    pipeline: {
+      editorAgentId: $("set-editor").value,
+      reviewerAgentId: $("set-reviewer").value || null,
+      maxRounds: Number($("set-max-rounds").value) || 5,
+      autoApplyDefault: $("set-auto-apply").checked,
+      defaultTestCommand: $("set-test-cmd").value.trim(),
+      defaultBaselineMode: $("set-baseline").value,
+      defaultFolder: folder,
+      defaultMode: normalizeMode($("set-default-mode")?.value || "auto"),
+      skipReviewDefault: !!$("set-skip-review")?.checked,
+      autoApprovePermissions: !!$("set-auto-approve-perms")?.checked,
+    },
+    agents,
+  };
+}
+
+function normalizeMode(m) {
+  if (m === "full") return "change";
+  if (m === "fast") return "change";
+  if (m === "implement") return "change";
+  if (["auto", "ask", "change", "plan"].includes(m)) return m;
+  return "auto";
+}
+
+function renderAgentContext(ctx) {
+  const el = $("agent-context");
+  if (!el) return;
+  if (ctx) agentContext = ctx;
+  const c = agentContext;
+  if (!c) {
+    el.innerHTML = "";
+    return;
+  }
+  const mode = $("chat-mode")?.value || c.mode || "auto";
+  const chips = [
+    `<span class="ctx-chip mode">mode: ${escapeHtml(mode)}</span>`,
+  ];
+  if (c.editor) {
+    chips.push(
+      `<span class="ctx-chip editor" title="${escapeHtml(c.editor.command || "")}">editor: ${escapeHtml(c.editor.name)}${c.editor.model ? " · " + escapeHtml(String(c.editor.model)) : ""}${c.editor.thinking ? " · think:" + escapeHtml(String(c.editor.thinking)) : ""}</span>`,
+    );
+  }
+  if (c.reviewer && (mode === "change" || mode === "auto" || mode === "full")) {
+    chips.push(
+      `<span class="ctx-chip reviewer" title="${escapeHtml(c.reviewer.command || "")}">reviewer: ${escapeHtml(c.reviewer.name)}${c.reviewer.model ? " · " + escapeHtml(String(c.reviewer.model)) : ""}${c.reviewer.thinking ? " · think:" + escapeHtml(String(c.reviewer.thinking)) : ""}</span>`,
+    );
+  } else if (mode === "ask") {
+    chips.push(`<span class="ctx-chip">ask · read-only</span>`);
+  } else if (mode === "plan") {
+    chips.push(`<span class="ctx-chip">plan · read-only</span>`);
+  }
+  el.innerHTML = chips.join("");
+}
+
+function openTicketsModal() {
+  const modal = $("tickets-modal");
+  if (!modal || !currentPlan?.tickets?.length) return;
+  modal.hidden = false;
+  document.body.style.overflow = "hidden";
+  // Scroll timeline so ongoing ticket is in view
+  requestAnimationFrame(() => {
+    const active = $("tickets-timeline")?.querySelector(".tl-step.in_progress, .tl-step.review");
+    active?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  });
+}
+
+function closeTicketsModal() {
+  const modal = $("tickets-modal");
+  if (modal) modal.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function renderTicketBoard(plan) {
+  currentPlan = plan || null;
+  const btn = $("btn-tickets");
+  const badge = $("tickets-badge");
+  const summary = $("ticket-board-summary");
+  const timeline = $("tickets-timeline");
+  const nowLine = $("tickets-now-line");
+
+  if (!plan?.tickets?.length) {
+    if (btn) btn.hidden = true;
+    if (badge) badge.hidden = true;
+    closeTicketsModal();
+    return;
+  }
+
+  if (btn) btn.hidden = false;
+  const counts = { queued: 0, in_progress: 0, review: 0, done: 0, blocked: 0 };
+  for (const t of plan.tickets) {
+    counts[t.status] = (counts[t.status] || 0) + 1;
+  }
+  const open =
+    (counts.queued || 0) +
+    (counts.in_progress || 0) +
+    (counts.review || 0) +
+    (counts.blocked || 0);
+  if (badge) {
+    badge.hidden = false;
+    badge.textContent = String(plan.tickets.length);
+    badge.title = `${open} open · ${counts.done || 0} done`;
+  }
+  if (summary) {
+    summary.textContent = `${plan.tickets.length} tickets · ${counts.done || 0} done · ${counts.in_progress || 0} in progress · ${counts.queued || 0} to do · ${counts.review || 0} review · ${counts.blocked || 0} blocked`;
+  }
+
+  // Timeline: first → last in plan order
+  const ongoing =
+    plan.tickets.find((t) => t.id === plan.activeTicketId) ||
+    plan.tickets.find((t) => t.status === "in_progress") ||
+    plan.tickets.find((t) => t.status === "review") ||
+    null;
+
+  if (timeline) {
+    timeline.innerHTML = plan.tickets
+      .map((t, idx) => {
+        const active =
+          t.id === plan.activeTicketId ||
+          t.status === "in_progress" ||
+          (ongoing && t.id === ongoing.id && t.status === "review");
+        const st = escapeHtml(t.status);
+        const num = idx + 1;
+        const nodeLabel =
+          t.status === "done" ? "✓" : t.status === "blocked" ? "!" : String(num);
+        return `<div class="tl-step ${st}${active && t.status === "in_progress" ? "" : ""}" data-ticket="${escapeHtml(t.id)}">
+          <div class="tl-node" title="${st}">${nodeLabel}</div>
+          <div class="tl-id">${escapeHtml(t.id)}</div>
+          <div class="tl-title">${escapeHtml(t.title)}</div>
+          <div class="tl-status">${st.replace("_", " ")}${t.status === "in_progress" ? " · now" : ""}</div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  if (nowLine) {
+    if (ongoing) {
+      nowLine.innerHTML = `<strong>Now:</strong> ${escapeHtml(ongoing.id)} — ${escapeHtml(ongoing.title)}${ongoing.activity ? ` · ${escapeHtml(ongoing.activity)}` : ""}`;
+    } else if ((counts.done || 0) === plan.tickets.length) {
+      nowLine.textContent = "All tickets complete.";
+    } else {
+      const next = plan.tickets.find((t) => t.status === "queued");
+      nowLine.textContent = next
+        ? `Next up: ${next.id} — ${next.title}`
+        : "No ticket in progress.";
+    }
+  }
+
+  // Jira-style columns
+  const statuses = ["queued", "in_progress", "review", "done", "blocked"];
+  for (const st of statuses) {
+    const ul = document.querySelector(`.ticket-list[data-status="${st}"]`);
+    if (!ul) continue;
+    const items = plan.tickets.filter((t) => t.status === st);
+    ul.innerHTML = items
+      .map((t) => {
+        const active =
+          t.id === plan.activeTicketId || t.status === "in_progress";
+        return `<li class="${active ? "active" : ""}" data-ticket="${escapeHtml(t.id)}">
+          <div class="ticket-top">
+            <div class="ticket-title">${escapeHtml(t.id)} · ${escapeHtml(t.title)}</div>
+            <span class="ticket-status ${escapeHtml(t.status)}">${escapeHtml(t.status.replace("_", " "))}</span>
+          </div>
+          ${t.activity ? `<div class="ticket-activity">${escapeHtml(t.activity)}</div>` : ""}
+          ${t.description && t.description !== t.title ? `<div class="ticket-activity">${escapeHtml(t.description.slice(0, 140))}</div>` : ""}
+          <button type="button" class="ghost subtle" data-run-ticket="${escapeHtml(t.id)}">Run ticket</button>
+        </li>`;
+      })
+      .join("");
+  }
+
+  document.querySelectorAll("[data-run-ticket]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeTicketsModal();
+      chatMode = "implement";
+      renderAgentContext(agentContext);
+      const id = btn.getAttribute("data-run-ticket");
+      $("prompt").value = `Implement ticket ${id}`;
+      sendPrompt({ ticketId: id, mode: "implement" });
+    });
+  });
+}
+
+function renderDiffContent(file) {
+  const pre = $("diff-content");
+  if (!pre || !file) return;
+  if (file.binary) {
+    pre.textContent = file.unified;
+    return;
+  }
+  const html = file.unified
+    .split("\n")
+    .map((line) => {
+      const esc = escapeHtml(line);
+      if (line.startsWith("+") && !line.startsWith("+++"))
+        return `<span class="da">${esc}</span>`;
+      if (line.startsWith("-") && !line.startsWith("---"))
+        return `<span class="dl">${esc}</span>`;
+      if (line.startsWith("@@")) return `<span class="dh">${esc}</span>`;
+      return esc;
+    })
+    .join("\n");
+  pre.innerHTML = html;
+}
+
+async function openDiffForRun(runId) {
+  if (!runId) return;
+  lastDiffRunId = runId;
+  try {
+    const res = await api(`/api/runs/${runId}/diff`);
+    currentDiff = await res.json();
+    const panel = $("diff-panel");
+    const fileList = $("diff-file-list");
+    // keep for selective apply
+    if (!panel || !fileList) return;
+    panel.hidden = false;
+    if ($("btn-diff")) $("btn-diff").disabled = false;
+    fileList.innerHTML = (currentDiff.files || [])
+      .map(
+        (f) =>
+          `<div class="diff-file-row">
+            <input type="checkbox" class="diff-file-check" data-path="${escapeHtml(f.path)}" checked />
+            <button type="button" class="diff-file-btn" data-path="${escapeHtml(f.path)}"><span class="op ${escapeHtml(f.op)}">${escapeHtml(f.op)}</span>${escapeHtml(f.path)}</button>
+          </div>`,
+      )
+      .join("");
+    fileList.querySelectorAll(".diff-file-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        fileList
+          .querySelectorAll(".diff-file-btn")
+          .forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedDiffPath = btn.getAttribute("data-path");
+        const file = currentDiff.files.find((f) => f.path === selectedDiffPath);
+        renderDiffContent(file);
+        if ($("diff-selected-title")) {
+          $("diff-selected-title").textContent = file?.path || "Choose a file";
+        }
+        if ($("btn-explain-diff")) $("btn-explain-diff").disabled = !file;
+      });
+    });
+    if ($("btn-apply-selected")) {
+      $("btn-apply-selected").disabled = !lastAwaitingRunId;
+    }
+    if ($("diff-hint")) {
+      const count = currentDiff.files?.length || 0;
+      $("diff-hint").textContent = `${count} ${count === 1 ? "file" : "files"} changed · Select what to apply`;
+    }
+    const first = currentDiff.files?.[0];
+    if (first) {
+      selectedDiffPath = first.path;
+      const b = fileList.querySelector(".diff-file-btn");
+      if (b) b.classList.add("active");
+      renderDiffContent(first);
+      if ($("diff-selected-title")) $("diff-selected-title").textContent = first.path;
+      if ($("btn-explain-diff")) $("btn-explain-diff").disabled = false;
+    }
+  } catch (e) {
+    $("status").textContent = `Diff: ${e.message || e}`;
+  }
+}
+
+function selectedDiffPaths() {
+  const checks = document.querySelectorAll(".diff-file-check:checked");
+  return [...checks].map((c) => c.getAttribute("data-path")).filter(Boolean);
+}
+
+async function applyRun(paths, force = false) {
+  const runId = lastAwaitingRunId || lastFailedRunId;
+  if (!runId) return;
+  $("status").textContent = force
+    ? "Force-applying (overwrite drifted paths)…"
+    : paths?.length
+      ? `Applying ${paths.length} file(s)…`
+      : "Applying…";
+  try {
+    const res = await api(`/api/runs/${runId}/apply`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...(paths?.length ? { paths } : {}),
+        ...(force ? { force: true } : {}),
+      }),
+    });
+    const run = await res.json();
+    $("status").textContent = statusForRun(run) || `Apply: ${run.state}`;
+    if (run.state === "completed") {
+      lastAwaitingRunId = null;
+      lastFailedRunId = null;
+      if ($("btn-apply")) $("btn-apply").disabled = true;
+      if ($("btn-apply-selected")) $("btn-apply-selected").disabled = true;
+      if ($("btn-force-apply")) $("btn-force-apply").disabled = true;
+      if ($("diff-panel")) $("diff-panel").hidden = true;
+    } else if (run.state === "failed" && /conflict/i.test(run.error || "")) {
+      lastFailedRunId = run.id;
+      lastAwaitingRunId = run.id;
+      if ($("btn-force-apply")) $("btn-force-apply").disabled = false;
+      if ($("btn-apply")) $("btn-apply").disabled = false;
+    }
+    if (currentConversationId) await selectConversation(currentConversationId);
+  } catch (e) {
+    $("status").textContent = String(e.message || e);
+  }
+}
+
+async function saveSettings() {
+  const body = collectSettingsFromForm();
+  if (!body) return;
+  try {
+    const res = await api("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    appSettings = await res.json();
+    settingsDirty = false;
+    $("settings-status").textContent = "Saved";
+    renderAgentCards();
+    fillPipelineSelects();
+  } catch (e) {
+    $("settings-status").textContent = String(e.message || e);
+  }
+}
+
+async function probeAgent(id) {
+  $("settings-status").textContent = `Probing ${id}…`;
+  try {
+    const res = await fetch(`/api/agents/${encodeURIComponent(id)}/probe`, {
+      method: "POST",
+    });
+    const data = await res.json();
+    if (data.settings) appSettings = ensureAgents(data.settings);
+    renderAgentCards();
+    fillPipelineSelects();
+    const n = data.catalog?.models?.length ?? 0;
+    $("settings-status").textContent = data.ok
+      ? `Probe ok: ${id}${n ? ` · ${n} model(s)` : ""}`
+      : `Probe failed: ${data.error || "unknown"}${n ? ` (still loaded ${n} models from CLI)` : ""}`;
+  } catch (e) {
+    $("settings-status").textContent = String(e.message || e);
+  }
+}
+
+async function refreshModels(id) {
+  $("settings-status").textContent = `Loading models for ${id}…`;
+  try {
+    const res = await fetch(`/api/agents/${encodeURIComponent(id)}/models`);
+    const data = await res.json();
+    if (data.settings) appSettings = ensureAgents(data.settings);
+    renderAgentCards();
+    fillPipelineSelects();
+    const n = data.catalog?.models?.length ?? 0;
+    $("settings-status").textContent = data.ok
+      ? `Loaded ${n} model(s) for ${id}`
+      : `Model list failed: ${data.error || "unknown"}`;
+  } catch (e) {
+    $("settings-status").textContent = String(e.message || e);
+  }
+}
+
+/** Auto-load model catalogs when opening Agents settings. */
+async function ensureAgentCatalogs() {
+  if (!appSettings?.agents?.length) return;
+  const missing = appSettings.agents.filter(
+    (a) => a.enabled && !(a.catalog?.models?.length),
+  );
+  for (const a of missing) {
+    try {
+      await refreshModels(a.id);
+    } catch {
+      /* */
+    }
+  }
+}
+
+/* —— Conversations —— */
+async function loadConversations() {
+  const res = await api("/api/conversations");
+  const list = await res.json();
+  const ul = $("conv-list");
+  ul.innerHTML = "";
+  for (const c of list) {
+    const li = document.createElement("li");
+    if (c.id === currentConversationId) li.classList.add("active");
+    const latest = c.latestRun;
+    const latestOutcome = latest?.outcome || latest?.state;
+    let listStatus = "Conversation";
+    let dotClass = "";
+    if (latestOutcome === "changes_ready" || latest?.state === "awaiting_approval") {
+      listStatus = "Ready to apply";
+      dotClass = " ready";
+    } else if (latestOutcome === "applied") {
+      listStatus = "Applied";
+      dotClass = " ready";
+    } else if (latestOutcome === "answered") {
+      listStatus = "Answered";
+    } else if (latestOutcome === "no_changes") {
+      listStatus = "No changes";
+    } else if (latest?.state === "awaiting_more_cycles") {
+      listStatus = "Review paused";
+      dotClass = " failed";
+    } else if (latest?.state === "failed" || latest?.state === "quarantined") {
+      listStatus = "Needs attention";
+      dotClass = " failed";
+    } else if (latest?.state === "completed") {
+      listStatus = "Complete";
+      dotClass = " ready";
+    } else if (c.updatedAt) {
+      listStatus = new Date(c.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" });
+    }
+    li.dataset.search = String(c.title || "").toLowerCase();
+    li.innerHTML = `<div class="title">${escapeHtml(c.title)}</div><div class="conversation-meta"><span class="conversation-dot${dotClass}"></span>${escapeHtml(listStatus)}</div>`;
+    li.onclick = () => {
+      showView("chat");
+      selectConversation(c.id);
+    };
+    ul.appendChild(li);
+  }
+  filterConversationList();
+}
+
+function filterConversationList() {
+  const query = ($("conversation-search")?.value || "").trim().toLowerCase();
+  document.querySelectorAll("#conv-list li").forEach((item) => {
+    item.hidden = Boolean(query) && !String(item.dataset.search || "").includes(query);
+  });
+}
+
+async function selectConversation(id) {
+  currentConversationId = id;
+  processDismissed = false;
+  showProcessDetails = false;
+  const res = await api(`/api/conversations/${id}`);
+  const data = await res.json();
+  $("conv-title").textContent = data.conversation.title;
+  const rootPath = data.conversation.roots?.[0]?.path || "";
+  const projectName = rootPath
+    ? rootPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop()
+    : "No project selected";
+  $("conv-meta").textContent = projectName;
+  // Conversation keeps its own project path; no re-prompt.
+  if (rootPath) setActiveFolder(rootPath, { persistLocal: true });
+  if (data.agentContext) renderAgentContext(data.agentContext);
+  if (data.conversation.mode && $("chat-mode")) {
+    $("chat-mode").value = normalizeMode(data.conversation.mode);
+    chatMode = normalizeMode(data.conversation.mode);
+    renderAgentContext(data.agentContext || agentContext);
+  }
+  renderTicketBoard(data.conversation.plan);
+  planRunIds = new Set(
+    data.runs
+      .filter((run) => run.taskContext?.mode === "plan")
+      .map((run) => run.id),
+  );
+  renderTimeline(data.timeline);
+  lastAwaitingRunId = null;
+  lastFailedRunId = null;
+  lastRetryStage = null;
+  lastAwaitingCyclesRunId = null;
+  lastDiffRunId = null;
+  for (const r of data.runs) {
+    if (r.state === "awaiting_approval" && !lastAwaitingRunId) lastAwaitingRunId = r.id;
+    if (r.state === "awaiting_more_cycles" && !lastAwaitingCyclesRunId) {
+      lastAwaitingCyclesRunId = r.id;
+    }
+    if (r.state === "failed" || r.state === "quarantined") {
+      if (!lastFailedRunId) {
+        lastFailedRunId = r.id;
+        lastRetryStage = r.checkpoint?.retryStage || "full";
+      }
+    }
+    if (
+      !lastDiffRunId &&
+      r.patchBundlePath &&
+      (r.state === "awaiting_approval" ||
+        r.state === "completed" ||
+        r.state === "failed" ||
+        r.state === "awaiting_more_cycles")
+    ) {
+      lastDiffRunId = r.id;
+      if ($("btn-diff")) $("btn-diff").disabled = false;
+    }
+  }
+  if ($("btn-apply")) $("btn-apply").disabled = !lastAwaitingRunId;
+  if ($("btn-retry")) $("btn-retry").disabled = !lastFailedRunId;
+  if ($("btn-more-cycles"))
+    $("btn-more-cycles").disabled = !lastAwaitingCyclesRunId;
+  renderRunSummary(data.runs, data.timeline);
+  await loadConversations();
+}
+
+function clearComposerPrompt() {
+  $("prompt").value = "";
+  $("prompt").style.height = "auto";
+}
+
+function autoGrowPrompt() {
+  const el = $("prompt");
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+}
+
+$("btn-new").onclick = () => {
+  showView("chat");
+  currentConversationId = null;
+  lastAwaitingRunId = null;
+  lastFailedRunId = null;
+  lastRetryStage = null;
+  lastAwaitingCyclesRunId = null;
+  lastDiffRunId = null;
+  currentDiff = null;
+  selectedDiffPath = null;
+  planRunIds = new Set();
+  processEvents = [];
+  processDismissed = false;
+  showProcessDetails = false;
+  // Reuse remembered default folder — do not clear project path.
+  const folder =
+    (appSettings?.pipeline?.defaultFolder || "").trim() ||
+    readStoredFolder() ||
+    activeFolder;
+  setActiveFolder(folder, { persistLocal: false });
+  $("conv-title").textContent = "New conversation";
+  $("conv-meta").textContent = folder
+    ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop()
+    : "No project selected";
+  setEmptyTimeline($("timeline"));
+  renderTicketBoard(null);
+  renderRunSummary([], []);
+  if ($("diff-panel")) $("diff-panel").hidden = true;
+  clearComposerPrompt();
+  $("status").textContent = "";
+  updateProcessUI(false);
+  loadConversations();
+};
+
+$("btn-refresh").onclick = async () => {
+  if (currentConversationId) await selectConversation(currentConversationId);
+  else await loadConversations();
+};
+
+$("btn-toggle-process").onclick = () => {
+  showProcessDetails = !showProcessDetails;
+  updateProcessUI(running);
+};
+
+$("btn-dismiss-process").onclick = () => {
+  processDismissed = true;
+  showProcessDetails = false;
+  updateProcessUI(running);
+};
+
+$("btn-show-process").onclick = () => {
+  processDismissed = false;
+  showProcessDetails = true;
+  updateProcessUI(running);
+};
+
+$("nav-chat").onclick = () => showView("chat");
+$("nav-settings").onclick = () => showView("settings");
+$("settings-back")?.addEventListener("click", () => showView("chat"));
+$("conversation-search")?.addEventListener("input", filterConversationList);
+
+document.querySelectorAll(".settings-nav").forEach((btn) => {
+  btn.addEventListener("click", () => showSettingsSection(btn.dataset.settingsSection));
+});
+
+$("btn-settings-save").onclick = () => saveSettings();
+
+["set-folder", "set-folder-ws", "set-baseline", "set-test-cmd", "set-auto-apply", "set-editor", "set-reviewer", "set-max-rounds", "set-default-mode", "set-skip-review", "set-auto-approve-perms"].forEach((id) => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener("change", markDirty);
+  el.addEventListener("input", markDirty);
+});
+
+$("chat-mode")?.addEventListener("change", () => {
+  chatMode = $("chat-mode").value;
+  renderAgentContext(agentContext);
+  if (currentConversationId) {
+    api(`/api/conversations/${currentConversationId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ mode: chatMode }),
+    }).catch(() => {});
+  }
+});
+
+$("btn-diff")?.addEventListener("click", () => {
+  if (lastDiffRunId) openDiffForRun(lastDiffRunId);
+});
+$("btn-close-diff")?.addEventListener("click", () => {
+  if ($("diff-panel")) $("diff-panel").hidden = true;
+});
+$("btn-explain-diff")?.addEventListener("click", () => {
+  if (!selectedDiffPath || !currentDiff) return;
+  const file = currentDiff.files.find((f) => f.path === selectedDiffPath);
+  if (!file) return;
+  const snippet = (file.unified || "").slice(0, 3500);
+  // Explain is always Ask (read-only) — never a write-capable pipeline
+  $("prompt").value = `Explain this existing patch for file ${selectedDiffPath}. Do not modify any files. Focus on what changed and why it matters:\n\n\`\`\`diff\n${snippet}\n\`\`\``;
+  if ($("chat-mode")) {
+    $("chat-mode").value = "ask";
+    chatMode = "ask";
+    renderAgentContext(agentContext);
+  }
+  sendPrompt({ mode: "ask" });
+});
+$("btn-implement-next")?.addEventListener("click", () => {
+  closeTicketsModal();
+  // Implementation is an action, not a sticky global mode
+  chatMode = "implement";
+  renderAgentContext(agentContext);
+  $("prompt").value = "Continue implementing the next plan ticket.";
+  sendPrompt({ mode: "implement" });
+});
+
+$("btn-tickets")?.addEventListener("click", () => openTicketsModal());
+$("btn-close-tickets")?.addEventListener("click", () => closeTicketsModal());
+$("tickets-modal-backdrop")?.addEventListener("click", () => closeTicketsModal());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("tickets-modal") && !$("tickets-modal").hidden) {
+    closeTicketsModal();
+  }
+});
+
+// Keep folder fields in sync
+$("set-folder")?.addEventListener("input", () => {
+  if ($("set-folder-ws")) $("set-folder-ws").value = $("set-folder").value;
+});
+$("set-folder-ws")?.addEventListener("input", () => {
+  if ($("set-folder")) $("set-folder").value = $("set-folder-ws").value;
+});
+
+async function sendPrompt(extra = {}) {
+  if (running) return;
+  if (!appSettings) {
+    try {
+      const res = await api("/api/settings");
+      appSettings = ensureAgents(await res.json());
+    } catch {
+      appSettings = defaultAppSettings();
+    }
+  }
+  const folder = workspaceFolder().trim();
+  const prompt = $("prompt").value.trim();
+  if (!folder) {
+    $("status").textContent = "Enter project path above (once)";
+    $("chat-folder")?.focus();
+    return;
+  }
+  if (!prompt && !extra.ticketId) {
+    $("status").textContent = "Type a message first";
+    return;
+  }
+  chatMode = extra.mode || $("chat-mode")?.value || "auto";
+
+  // Remember for this and future chats without re-asking.
+  setActiveFolder(folder, { persistLocal: true });
+  if (
+    !appSettings.pipeline.defaultFolder ||
+    appSettings.pipeline.defaultFolder !== folder
+  ) {
+    // Fire-and-forget persist default so "New conversation" reuses it.
+    rememberFolder(folder).catch(() => {});
+  }
+
+  const userEv = {
+    id: `local-user-${Date.now()}`,
+    kind: "user_prompt",
+    actor: "user",
+    summary: prompt,
+    createdAt: new Date().toISOString(),
+  };
+  const root = $("timeline");
+  if (root.querySelector(".timeline-empty")) root.innerHTML = "";
+  appendChatBubble(root, userEv);
+  clearComposerPrompt();
+
+  running = true;
+  activeRunId = null;
+  processDismissed = false;
+  showProcessDetails = false;
+  updateProcessUI(true);
+  if ($("run-summary")) $("run-summary").hidden = true;
+  if ($("conversation-state")) {
+    $("conversation-state").hidden = false;
+    $("conversation-state").className = "conversation-state warning";
+    $("conversation-state").textContent = "Working";
+  }
+  $("status").textContent = "Sending…";
+  $("btn-run").disabled = true;
+  if ($("btn-stop")) $("btn-stop").disabled = false;
+
+  try {
+    if (!apiToken) await ensureApiToken();
+    const res = await fetch("/api/runs", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        conversationId: currentConversationId || undefined,
+        folder,
+        prompt: prompt || `Implement ticket ${extra.ticketId}`,
+        baselineMode: appSettings?.pipeline?.defaultBaselineMode || "include_local",
+        testCommand: appSettings?.pipeline?.defaultTestCommand || undefined,
+        maxRounds: appSettings?.pipeline?.maxRounds,
+        autoApply: appSettings?.pipeline?.autoApplyDefault,
+        autoApprovePermissions: !!appSettings?.pipeline?.autoApprovePermissions,
+        mode: chatMode,
+        ticketId: extra.ticketId,
+      }),
+    });
+
+    const ct = res.headers.get("content-type") || "";
+    // Slash commands return JSON (not NDJSON)
+    if (ct.includes("application/json")) {
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      currentConversationId = data.conversationId || currentConversationId;
+      appendChatBubble(root, {
+        id: `slash-${Date.now()}`,
+        kind: "session_reset",
+        actor: "system",
+        summary: data.message || "Command done",
+        createdAt: new Date().toISOString(),
+      });
+      $("status").textContent = data.message || "OK";
+      if (currentConversationId) await selectConversation(currentConversationId);
+      return;
+    }
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || res.statusText);
+    }
+
+    await consumeRunStream(res, root);
+  } catch (e) {
+    $("status").textContent = String(e.message || e);
+    appendChatBubble($("timeline"), {
+      id: `err-${Date.now()}`,
+      kind: "failed",
+      actor: "system",
+      summary: String(e.message || e),
+      createdAt: new Date().toISOString(),
+    });
+  } finally {
+    running = false;
+    activeRunId = null;
+    $("btn-run").disabled = false;
+    if ($("btn-stop")) $("btn-stop").disabled = true;
+    updateProcessUI(false);
+    await loadConversations();
+  }
+}
+
+function statusForRun(run) {
+  if (!run) return "Done";
+  const outcome = run.outcome;
+  if (outcome === "answered") return "Answered (read-only)";
+  if (outcome === "no_changes") return "Completed — no file changes";
+  if (outcome === "changes_ready")
+    return "Ready to apply — isolated, not on project yet";
+  if (outcome === "applied") return "Applied to project";
+  if (outcome === "cancelled") return "Cancelled";
+  if (outcome === "awaiting_permission")
+    return "Paused — permission needed; Retry stage to continue (work kept)";
+  if (outcome === "quarantined") return "Quarantined (apply failed)";
+  if (outcome === "failed") return `Failed${run.error ? `: ${run.error}` : ""}`;
+  switch (run.state) {
+    case "awaiting_approval":
+      return "Ready to apply — isolated, not on project yet";
+    case "awaiting_more_cycles":
+      return "Max rounds — approve more cycles?";
+    case "awaiting_permission":
+      return "Paused — permission needed; Retry stage to continue (work kept)";
+    case "completed":
+      return "Completed";
+    case "cancelled":
+      return "Cancelled";
+    case "failed":
+      return `Failed${run.error ? `: ${run.error}` : ""}`;
+    default:
+      return `Done: ${run.state}`;
+  }
+}
+
+function renderRunSummary(runs = [], events = []) {
+  const card = $("run-summary");
+  const state = $("conversation-state");
+  if (!card || !state) return;
+  const run = runs[0];
+  if (!run) {
+    card.hidden = true;
+    state.hidden = true;
+    return;
+  }
+
+  const runEvents = events.filter((event) => !event.runId || event.runId === run.id);
+  const kinds = new Set(runEvents.map((event) => event.kind));
+  const changeCount = Number(run.checkpoint?.changeCount || 0);
+  let outcome = run.outcome || run.state;
+  if (run.state === "completed" && changeCount === 0 && !run.outcome) {
+    outcome = run.taskContext?.mode === "ask" ? "answered" : "no_changes";
+  }
+  const icon = $("run-summary-icon");
+  const title = $("run-summary-title");
+  const subtitle = $("run-summary-subtitle");
+
+  icon.className = "run-summary-icon";
+  icon.textContent = "✓";
+  state.className = "conversation-state";
+  state.hidden = false;
+
+  if (run.taskContext?.mode === "plan" && currentPlan?.tickets?.length) {
+    const open = currentPlan.tickets.filter((ticket) => ticket.status !== "done").length;
+    title.textContent = `Plan ready · ${currentPlan.tickets.length} ${currentPlan.tickets.length === 1 ? "task" : "tasks"}`;
+    subtitle.textContent = `${open} remaining · Review the plan, then start implementation`;
+    state.textContent = "Plan ready";
+  } else if (outcome === "changes_ready" || run.state === "awaiting_approval") {
+    title.textContent = `${changeCount || "Workspace"} ${changeCount === 1 ? "change" : "changes"} ready`;
+    subtitle.textContent = "Reviewed in isolation · Your project is unchanged";
+    state.textContent = "Ready to review";
+  } else if (outcome === "applied") {
+    title.textContent = "Applied to project";
+    subtitle.textContent = `${changeCount || "All"} ${changeCount === 1 ? "change" : "changes"} verified at the destination`;
+    state.textContent = "Applied";
+  } else if (outcome === "answered") {
+    title.textContent = "Answered without changing files";
+    subtitle.textContent = "Read-only conversation";
+    state.textContent = "Answered";
+  } else if (outcome === "no_changes") {
+    title.textContent = "Completed with no file changes";
+    subtitle.textContent = "The isolated workspace matches the baseline";
+    state.textContent = "No changes";
+  } else if (run.state === "awaiting_more_cycles") {
+    icon.classList.add("warning");
+    icon.textContent = "!";
+    title.textContent = "Review needs another pass";
+    subtitle.textContent = `Reached ${run.currentRound || run.maxRounds || "the"} review rounds`;
+    state.classList.add("warning");
+    state.textContent = "Needs approval";
+  } else if (run.state === "failed" || run.state === "quarantined") {
+    icon.classList.add("error");
+    icon.textContent = "!";
+    title.textContent = run.state === "quarantined" ? "Apply needs attention" : "Run failed";
+    subtitle.textContent = run.error || "Open details or retry the failed stage";
+    state.classList.add("error");
+    state.textContent = run.state === "quarantined" ? "Quarantined" : "Failed";
+  } else if (run.state === "cancelled") {
+    icon.classList.add("warning");
+    icon.textContent = "·";
+    title.textContent = "Run stopped";
+    subtitle.textContent = "No additional work is running";
+    state.classList.add("warning");
+    state.textContent = "Stopped";
+  } else {
+    title.textContent = statusForRun(run);
+    subtitle.textContent = "Run details are available below";
+    state.textContent = "Complete";
+  }
+
+  const editingDone = kinds.has("edit_done") || kinds.has("patch_bundle");
+  const testDone = kinds.has("test_done") || (!run.testCommand && editingDone);
+  const reviewDone = kinds.has("review_done") || outcome === "answered";
+  const steps = [
+    ["Understood", true],
+    ["Edited", editingDone],
+    [run.testCommand ? "Tested" : "Tests skipped", testDone],
+    ["Reviewed", reviewDone],
+  ];
+  $("run-summary-steps").innerHTML = steps
+    .map(([label, done]) => `<span class="run-step ${done ? "done" : ""}">${escapeHtml(label)}</span>`)
+    .join("");
+
+  card.hidden = false;
+  $("btn-show-process").hidden = processEvents.length === 0;
+  $("btn-diff").disabled = !run.patchBundlePath || changeCount === 0;
+  $("btn-apply").disabled = run.state !== "awaiting_approval";
+  $("btn-retry").disabled = !(run.state === "failed" || run.state === "quarantined");
+  $("btn-more-cycles").disabled = run.state !== "awaiting_more_cycles";
+}
+
+$("btn-stop")?.addEventListener("click", async () => {
+  const id = activeRunId || lastFailedRunId || lastAwaitingRunId;
+  if (!id) {
+    $("status").textContent = "No active run to stop";
+    return;
+  }
+  $("btn-stop").disabled = true;
+  $("status").textContent = "Stopping…";
+  try {
+    const res = await api(`/api/runs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: "{}",
+    });
+    const data = await res.json();
+    $("status").textContent = data.message || (data.ok ? "Stopped" : "Not running");
+    if (data.ok) {
+      appendChatBubble($("timeline"), {
+        id: `cancel-${Date.now()}`,
+        kind: "cancelled",
+        actor: "user",
+        summary: "Stop requested",
+        createdAt: new Date().toISOString(),
+      });
+    }
+  } catch (e) {
+    $("status").textContent = String(e.message || e);
+  }
+});
+
+async function consumeRunStream(res, root) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let sawServerUser = false;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (msg.type === "start") {
+        currentConversationId = msg.conversationId;
+        $("status").textContent = msg.retry
+          ? "Retrying stage…"
+          : "Working…";
+      }
+      if (msg.type === "permission" && msg.request) {
+        showPermissionModal(msg.request);
+        $("status").textContent = msg.softExpired
+          ? "Still waiting for permission — please Allow or Deny"
+          : "Waiting for permission…";
+      }
+      if (msg.type === "event") {
+        const ev = msg.event;
+        if (ev.runId) activeRunId = ev.runId;
+        if (ev.kind === "user_prompt" || ev.actor === "user") {
+          if (!sawServerUser) {
+            sawServerUser = true;
+            const lastUser = [...root.querySelectorAll(".msg.user")].pop();
+            if (lastUser && ev.id) lastUser.dataset.eventId = ev.id;
+          }
+          continue;
+        }
+        if (ev.kind === "plan_ready" && ev.payload?.plan) {
+          renderTicketBoard(ev.payload.plan);
+        }
+        if (ev.kind === "ticket_progress" && ev.payload?.plan) {
+          renderTicketBoard(ev.payload.plan);
+        }
+        if (isChatEvent(ev)) appendChatBubble(root, ev);
+        else {
+          appendProcessEvent(ev);
+          if (ev.summary) $("activity-label").textContent = ev.summary;
+        }
+        if (
+          (ev.kind === "failed" || ev.kind === "awaiting_permission") &&
+          ev.payload?.retryable
+        ) {
+          lastFailedRunId = ev.runId || lastFailedRunId;
+          lastRetryStage = ev.payload.retryStage || "editor";
+          if ($("btn-retry")) $("btn-retry").disabled = false;
+        }
+        if (ev.kind === "apply_conflict") {
+          lastFailedRunId = ev.runId || lastFailedRunId;
+          lastAwaitingRunId = ev.runId || lastAwaitingRunId;
+          if ($("btn-force-apply")) $("btn-force-apply").disabled = false;
+          if ($("btn-apply")) $("btn-apply").disabled = false;
+        }
+        if (ev.runId && (ev.kind === "patch_bundle" || ev.kind === "awaiting_approval")) {
+          lastDiffRunId = ev.runId;
+          if ($("btn-diff")) $("btn-diff").disabled = false;
+        }
+      }
+      if (msg.type === "done") {
+        activeRunId = null;
+        if ($("btn-stop")) $("btn-stop").disabled = true;
+        $("status").textContent = statusForRun(msg.run);
+        if (msg.run?.id) {
+          lastDiffRunId = msg.run.id;
+          if (msg.run.patchBundlePath || msg.run.checkpoint?.changeCount > 0) {
+            if ($("btn-diff")) $("btn-diff").disabled = false;
+          }
+        }
+        if (msg.run.state === "awaiting_approval") {
+          lastAwaitingRunId = msg.run.id;
+          if ($("btn-apply")) $("btn-apply").disabled = false;
+          lastFailedRunId = null;
+          lastAwaitingCyclesRunId = null;
+          if ($("btn-retry")) $("btn-retry").disabled = true;
+          if ($("btn-more-cycles")) $("btn-more-cycles").disabled = true;
+        } else if (msg.run.state === "awaiting_more_cycles") {
+          lastAwaitingCyclesRunId = msg.run.id;
+          if ($("btn-more-cycles")) $("btn-more-cycles").disabled = false;
+          if ($("btn-apply")) $("btn-apply").disabled = true;
+          lastAwaitingRunId = null;
+          $("status").textContent =
+            "Max rounds reached — approve more cycles?";
+        } else if (msg.run.state === "awaiting_permission") {
+          lastFailedRunId = msg.run.id;
+          lastRetryStage = msg.run.checkpoint?.retryStage || "editor";
+          if ($("btn-retry")) $("btn-retry").disabled = false;
+          if ($("btn-apply")) $("btn-apply").disabled = true;
+          $("status").textContent =
+            "Permission timed out — isolation kept. Click Retry stage to continue.";
+        } else if (msg.run.state === "failed" || msg.run.state === "quarantined") {
+          lastFailedRunId = msg.run.id;
+          lastRetryStage = msg.run.checkpoint?.retryStage || "full";
+          if ($("btn-retry")) $("btn-retry").disabled = false;
+          const conflict = /conflict/i.test(msg.run.error || "");
+          if ($("btn-apply")) $("btn-apply").disabled = !conflict;
+          if ($("btn-force-apply")) $("btn-force-apply").disabled = !conflict;
+          if (conflict) lastAwaitingRunId = msg.run.id;
+          if ($("btn-more-cycles")) $("btn-more-cycles").disabled = true;
+          if (!conflict) lastAwaitingRunId = null;
+          lastAwaitingCyclesRunId = null;
+        } else {
+          if ($("btn-apply")) $("btn-apply").disabled = true;
+          lastAwaitingRunId = null;
+          lastFailedRunId = null;
+          lastAwaitingCyclesRunId = null;
+          if ($("btn-retry")) $("btn-retry").disabled = true;
+          if ($("btn-more-cycles")) $("btn-more-cycles").disabled = true;
+        }
+        if (currentConversationId) await selectConversation(currentConversationId);
+      }
+      if (msg.type === "error") {
+        $("status").textContent = `Error: ${msg.error}`;
+        appendChatBubble(root, {
+          id: `err-${Date.now()}`,
+          kind: "failed",
+          actor: "system",
+          summary: String(msg.error),
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+  }
+}
+
+if ($("btn-run")) $("btn-run").onclick = () => sendPrompt();
+$("prompt")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendPrompt();
+  }
+});
+$("prompt")?.addEventListener("input", autoGrowPrompt);
+
+$("btn-apply") &&
+  ($("btn-apply").onclick = () => applyRun(undefined, false));
+
+$("btn-force-apply")?.addEventListener("click", () => {
+  const paths = selectedDiffPaths();
+  applyRun(paths.length ? paths : undefined, true);
+});
+
+$("btn-apply-selected")?.addEventListener("click", () => {
+  const paths = selectedDiffPaths();
+  if (!paths.length) {
+    $("status").textContent = "Select at least one file to apply";
+    return;
+  }
+  applyRun(paths, false);
+});
+
+$("btn-select-all-diff")?.addEventListener("click", () => {
+  document
+    .querySelectorAll(".diff-file-check")
+    .forEach((c) => {
+      c.checked = true;
+    });
+});
+
+$("btn-run-retention")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/admin/retention", { method: "POST", body: "{}" });
+    const report = await res.json();
+    if ($("admin-status")) {
+      $("admin-status").textContent = `Retention: removed ${report.removedRunDirs?.length || 0} run(s), pruned ${report.prunedRawEvents || 0} events`;
+    }
+  } catch (e) {
+    if ($("admin-status")) $("admin-status").textContent = String(e.message || e);
+  }
+});
+
+$("btn-recover-applies")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/admin/recover-applies", {
+      method: "POST",
+      body: "{}",
+    });
+    const data = await res.json();
+    if ($("admin-status")) {
+      $("admin-status").textContent = `Recovered ${data.results?.length || 0} journal(s)`;
+    }
+  } catch (e) {
+    if ($("admin-status")) $("admin-status").textContent = String(e.message || e);
+  }
+});
+
+$("btn-retry") && ($("btn-retry").onclick = async () => {
+  if (!lastFailedRunId || running) return;
+  running = true;
+  processDismissed = false;
+  $("btn-retry").disabled = true;
+  $("btn-run").disabled = true;
+  $("status").textContent = `Retrying ${lastRetryStage || "stage"}…`;
+  const root = $("timeline");
+  try {
+    const res = await fetch(`/api/runs/${lastFailedRunId}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stage: lastRetryStage || undefined }),
+    });
+    if (!res.ok && !(res.headers.get("content-type") || "").includes("ndjson")) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || res.statusText);
+    }
+    await consumeRunStream(res, root);
+  } catch (e) {
+    $("status").textContent = String(e.message || e);
+    appendChatBubble(root, {
+      id: `err-${Date.now()}`,
+      kind: "failed",
+      actor: "system",
+      summary: String(e.message || e),
+      createdAt: new Date().toISOString(),
+    });
+  } finally {
+    running = false;
+    $("btn-run").disabled = false;
+    updateProcessUI(false);
+    await loadConversations();
+  }
+});
+
+$("btn-more-cycles") &&
+  ($("btn-more-cycles").onclick = async () => {
+    if (!lastAwaitingCyclesRunId || running) return;
+    running = true;
+    processDismissed = false;
+    $("btn-more-cycles").disabled = true;
+    $("btn-run").disabled = true;
+    $("status").textContent = "Continuing with more cycles…";
+    const root = $("timeline");
+    try {
+      const res = await fetch(
+        `/api/runs/${lastAwaitingCyclesRunId}/more-cycles`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ additionalRounds: 3 }),
+        },
+      );
+      if (
+        !res.ok &&
+        !(res.headers.get("content-type") || "").includes("ndjson")
+      ) {
+        const err = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(err.error || res.statusText);
+      }
+      await consumeRunStream(res, root);
+    } catch (e) {
+      $("status").textContent = String(e.message || e);
+      appendChatBubble(root, {
+        id: `err-${Date.now()}`,
+        kind: "failed",
+        actor: "system",
+        summary: String(e.message || e),
+        createdAt: new Date().toISOString(),
+      });
+    } finally {
+      running = false;
+      $("btn-run").disabled = false;
+      updateProcessUI(false);
+      await loadConversations();
+    }
+  });
+
+// Boot
+showView("chat");
+showSettingsSection("general");
+setEmptyTimeline($("timeline"));
+renderRunSummary([], []);
+
+// Restore last project path immediately (before settings API).
+setActiveFolder(readStoredFolder(), { persistLocal: false });
+
+$("btn-use-folder")?.addEventListener("click", () => {
+  rememberFolder($("chat-folder")?.value || "");
+});
+$("chat-folder")?.addEventListener("change", () => {
+  const f = ($("chat-folder")?.value || "").trim();
+  if (f) setActiveFolder(f, { persistLocal: true, syncInputs: false });
+});
+
+async function bootstrapWorkspaceFolder() {
+  // Prefer settings / localStorage; else last conversation root so send works.
+  let f =
+    (appSettings?.pipeline?.defaultFolder || "").trim() ||
+    readStoredFolder() ||
+    activeFolder;
+  if (!f) {
+    try {
+      const res = await api("/api/conversations");
+      const list = await res.json();
+      const root = list?.[0]?.roots?.[0]?.path;
+      if (root) f = root;
+    } catch {
+      /* */
+    }
+  }
+  if (f) {
+    setActiveFolder(f, { persistLocal: true });
+    // Persist so next open is seamless
+    if (!appSettings?.pipeline?.defaultFolder) {
+      rememberFolder(f).catch(() => {});
+    }
+  }
+  if ($("conv-meta") && !$("conv-meta").textContent) {
+    $("conv-meta").textContent = f
+      ? `Project · ${f}`
+      : "Set project path in the bar — saved for all new chats";
+  }
+}
+
+ensureApiToken()
+  .then(() => loadSettingsIntoForm())
+  .then(() => bootstrapWorkspaceFolder())
+  .then(() => api("/api/agent-context").then((r) => r.json()).then(renderAgentContext))
+  .catch(console.error);
+ensureApiToken().then(() => loadConversations()).catch(console.error);

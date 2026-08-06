@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>UniChat</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Permission dialog (agent session/request_permission) -->
+  <div id="perm-modal" class="modal" hidden>
+    <div class="modal-card perm-card">
+      <h3 id="perm-title">Permission request</h3>
+      <p id="perm-detail" class="muted"></p>
+      <div id="perm-options" class="perm-options"></div>
+      <button type="button" class="ghost" id="perm-deny">Deny</button>
+    </div>
+  </div>
+
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <button type="button" class="brand-home" id="nav-chat" aria-label="Back to conversations">
+          <span class="brand-mark" aria-hidden="true">U</span>
+          <span class="brand-name">UniChat</span>
+        </button>
+        <button type="button" class="icon-button" id="nav-settings" aria-label="Open settings" title="Settings">⚙</button>
+      </div>
+
+      <div id="sidebar-chat" class="sidebar-panel">
+        <button id="btn-new" class="new-conversation" type="button">
+          <span aria-hidden="true">＋</span> New conversation
+        </button>
+        <label class="conversation-search">
+          <span aria-hidden="true">⌕</span>
+          <input id="conversation-search" type="search" placeholder="Search conversations" autocomplete="off" />
+        </label>
+        <div class="sidebar-section-label">Recent</div>
+        <ul id="conv-list"></ul>
+      </div>
+
+      <div id="sidebar-settings" class="sidebar-panel" hidden>
+        <div class="settings-sidebar-head">
+          <button type="button" class="icon-button" id="settings-back" aria-label="Back to chat">←</button>
+          <span>Settings</span>
+        </div>
+        <button type="button" class="settings-nav active" data-settings-section="general">General</button>
+        <button type="button" class="settings-nav" data-settings-section="agents">Agents</button>
+        <button type="button" class="settings-nav" data-settings-section="pipeline">Pipeline</button>
+        <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
+      </div>
+
+      <details class="project-switcher">
+        <summary>
+          <span class="project-icon" aria-hidden="true">⌂</span>
+          <span class="project-summary-copy">
+            <strong id="sidebar-project-name">Choose a project</strong>
+            <span id="sidebar-project-state">Workspace protected</span>
+          </span>
+          <span class="project-chevron" aria-hidden="true">⌃</span>
+        </summary>
+        <div class="project-popover">
+          <label>Project folder
+            <input id="chat-folder" type="text" placeholder="/absolute/path/to/repo" autocomplete="off" spellcheck="false" />
+          </label>
+          <button type="button" class="secondary compact" id="btn-use-folder">Use for new conversations</button>
+          <span id="project-bar-hint" class="muted project-bar-hint"></span>
+        </div>
+      </details>
+    </aside>
+
+    <!-- CHAT VIEW -->
+    <main id="view-chat" class="view chat-view">
+      <header class="top chat-header">
+        <div class="top-copy">
+          <p id="conv-meta" class="repo-name">No project selected</p>
+          <h2 id="conv-title">New conversation</h2>
+        </div>
+        <div class="actions">
+          <span id="conversation-state" class="conversation-state" hidden></span>
+          <button id="btn-tickets" class="secondary compact tickets-btn" type="button" hidden>
+            Plan <span id="tickets-badge" class="tickets-badge" hidden>0</span>
+          </button>
+          <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh conversation" title="Refresh">↻</button>
+          <details class="conversation-menu">
+            <summary class="icon-button" aria-label="Conversation details" title="Conversation details">•••</summary>
+            <div class="conversation-popover">
+              <strong>Run configuration</strong>
+              <div id="agent-context" class="agent-context" aria-live="polite"></div>
+            </div>
+          </details>
+        </div>
+      </header>
+
+      <div class="chat-main-split">
+        <div class="conversation-column">
+          <section id="timeline" class="timeline" aria-live="polite"></section>
+
+          <section id="run-summary" class="run-summary" hidden aria-live="polite">
+            <div class="run-summary-head">
+              <span id="run-summary-icon" class="run-summary-icon" aria-hidden="true">✓</span>
+              <span class="run-summary-copy">
+                <strong id="run-summary-title">Run complete</strong>
+                <span id="run-summary-subtitle"></span>
+              </span>
+              <button id="btn-show-process" class="link-button" type="button" hidden>Details</button>
+            </div>
+            <div id="run-summary-steps" class="run-summary-steps"></div>
+            <div class="run-summary-actions">
+              <button id="btn-diff" class="secondary" type="button" disabled>Review changes</button>
+              <button id="btn-apply" class="primary" type="button" disabled>Apply to project</button>
+              <button id="btn-force-apply" class="ghost" type="button" disabled title="Overwrite drifted paths; skip files already applied">Force apply</button>
+              <button id="btn-retry" class="secondary" type="button" disabled>Retry stage</button>
+              <button id="btn-more-cycles" class="primary" type="button" disabled>Continue review</button>
+            </div>
+          </section>
+
+          <footer class="composer">
+            <div id="activity" class="activity" hidden>
+              <div class="activity-head">
+                <span class="pulse" id="activity-pulse"></span>
+                <span id="activity-label">Working in an isolated copy…</span>
+                <button id="btn-toggle-process" class="link-button" type="button">Details</button>
+                <button id="btn-dismiss-process" class="link-button quiet" type="button">Hide</button>
+              </div>
+              <div id="process-log" class="process-log" hidden></div>
+            </div>
+            <div class="composer-shell">
+              <textarea id="prompt" rows="2" placeholder="Ask about the codebase or describe a change…"></textarea>
+              <div class="composer-actions">
+                <label class="mode-label">
+                  <span class="sr-only">Intent</span>
+                  <select id="chat-mode" title="Choose how UniChat should handle this message">
+                    <option value="auto">Auto</option>
+                    <option value="ask">Ask only</option>
+                    <option value="change">Make a change</option>
+                    <option value="plan">Create a plan</option>
+                  </select>
+                </label>
+                <span id="status" class="status-pill"></span>
+                <button id="btn-stop" class="secondary danger-action" type="button" disabled>Stop</button>
+                <button id="btn-run" class="send-button" type="button" aria-label="Send message">Send <span aria-hidden="true">↑</span></button>
+              </div>
+            </div>
+            <p class="isolation-note">Changes stay isolated until you review and apply them.</p>
+          </footer>
+        </div>
+
+        <aside id="diff-panel" class="diff-panel" hidden aria-label="Review changes">
+          <div class="diff-panel-head">
+            <div>
+              <strong>Review changes</strong>
+              <p class="diff-hint" id="diff-hint">Select the files you want to apply.</p>
+            </div>
+            <button type="button" class="icon-button" id="btn-close-diff" aria-label="Close changes">×</button>
+          </div>
+          <div class="diff-panel-body">
+            <div class="diff-files-column">
+              <button type="button" class="link-button select-all" id="btn-select-all-diff">Select all</button>
+              <div id="diff-file-list" class="diff-file-list"></div>
+            </div>
+            <div class="diff-code-column">
+              <div id="diff-selected-title" class="diff-selected-title">Choose a file</div>
+              <pre id="diff-content" class="diff-content"></pre>
+            </div>
+          </div>
+          <div class="diff-actions">
+            <span class="diff-safety">Nothing touches your project until Apply.</span>
+            <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
+            <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- SETTINGS VIEW -->
+    <main id="view-settings" class="view" hidden>
+      <header class="top">
+        <div class="top-copy">
+          <h2>Settings</h2>
+          <p class="muted" id="settings-subtitle">Configure agents, pipeline, and workspace defaults</p>
+        </div>
+        <div class="actions">
+          <button id="btn-settings-save" class="primary" type="button">Save changes</button>
+        </div>
+      </header>
+
+      <div class="settings-body">
+        <section class="settings-section" data-section="general" id="sec-general">
+          <div class="settings-card">
+            <h3>General</h3>
+            <p class="section-desc">Defaults applied to new conversations and runs.</p>
+            <div class="form-grid">
+              <label>Default project folder
+                <input id="set-folder" type="text" placeholder="/absolute/path/to/project" autocomplete="off" />
+              </label>
+              <label>Default baseline mode
+                <select id="set-baseline">
+                  <option value="include_local">include_local — current dirty workspace</option>
+                  <option value="from_head">from_head — git HEAD only</option>
+                </select>
+              </label>
+              <label>Default test command
+                <input id="set-test-cmd" type="text" placeholder="npm test (optional)" autocomplete="off" />
+              </label>
+              <label class="check-row">
+                <input id="set-auto-apply" type="checkbox" />
+                <span>Auto-apply when gates pass</span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-section="agents" id="sec-agents" hidden>
+          <div class="settings-card">
+            <h3>Connected agents</h3>
+            <p class="section-desc">
+              ACP CLIs UniChat can spawn. Probe to verify connectivity. Model, thinking level, and other
+              options appear after the agent advertises session config options.
+            </p>
+            <div id="agents-list" class="agents-list"></div>
+            <p class="hint muted">
+              Adding custom ACP agents (command + args) is supported via settings file; UI add-agent is next.
+            </p>
+          </div>
+        </section>
+
+        <section class="settings-section" data-section="pipeline" id="sec-pipeline" hidden>
+          <div class="settings-card">
+            <h3>Pipeline</h3>
+            <p class="section-desc">
+              You → Editor ⇄ Reviewer → final reply. Assign which connected agent fills each slot.
+            </p>
+            <div class="form-grid">
+              <label>Editor (primary)
+                <select id="set-editor"></select>
+              </label>
+              <label>Reviewer
+                <select id="set-reviewer">
+                  <option value="">None — skip review</option>
+                </select>
+              </label>
+              <label>Max revision rounds
+                <input id="set-max-rounds" type="number" min="1" max="20" step="1" />
+              </label>
+              <label>Default intent
+                <select id="set-default-mode">
+                  <option value="auto">Auto</option>
+                  <option value="ask">Ask (read-only)</option>
+                  <option value="change">Change</option>
+                  <option value="plan">Plan</option>
+                </select>
+              </label>
+              <label class="check-row">
+                <input id="set-skip-review" type="checkbox" />
+                <span>Advanced: skip second-agent review on Change</span>
+              </label>
+              <label class="check-row">
+                <input id="set-auto-approve-perms" type="checkbox" />
+                <span>Advanced: auto-approve agent permission prompts (less safe)</span>
+              </label>
+            </div>
+            <div class="flow-diagram muted">
+              <strong>Auto</strong> routes questions → Ask, edits → Change.
+              <strong>Plan</strong> is read-only; open <strong>Tickets</strong> to start implementation (not a permanent mode).
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-section="workspace" id="sec-workspace" hidden>
+          <div class="settings-card">
+            <h3>Workspace</h3>
+            <p class="section-desc">Isolation and safety defaults for this machine.</p>
+            <ul class="info-list">
+              <li>Each run uses an isolated copy of the project (never writes live tree until Apply).</li>
+              <li>Reviewer sessions are filesystem read-only even if the CLI offers full-access modes.</li>
+              <li>OS sandbox (seatbelt/bwrap) confines agent/test writes when available.</li>
+              <li>Dependency dirs (<code>node_modules</code>, <code>.venv</code>, …) are re-linked into isolation for tests.</li>
+              <li>Data directory: configured via <code>UNICHAT_DATA</code> (default <code>~/.unichat</code>).</li>
+            </ul>
+            <div class="form-grid" style="margin-top:1rem">
+              <button type="button" class="ghost" id="btn-run-retention">Run retention cleanup</button>
+              <button type="button" class="ghost" id="btn-recover-applies">Recover incomplete applies</button>
+              <p id="admin-status" class="muted"></p>
+            </div>
+            <label>Default project folder (same as General)
+              <input id="set-folder-ws" type="text" placeholder="/absolute/path/to/project" autocomplete="off" />
+            </label>
+          </div>
+        </section>
+
+        <p id="settings-status" class="settings-status muted"></p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Jira-style tickets board modal -->
+  <div id="tickets-modal" class="tickets-modal" hidden>
+    <div class="tickets-modal-backdrop" id="tickets-modal-backdrop"></div>
+    <div class="tickets-modal-panel" role="dialog" aria-modal="true" aria-labelledby="tickets-modal-title">
+      <header class="tickets-modal-header">
+        <div>
+          <h2 id="tickets-modal-title">Tickets</h2>
+          <p id="ticket-board-summary" class="muted tickets-modal-sub"></p>
+        </div>
+        <div class="tickets-modal-actions">
+          <button type="button" class="primary" id="btn-implement-next">Implement next</button>
+          <button type="button" class="ghost" id="btn-close-tickets">Close</button>
+        </div>
+      </header>
+
+      <section class="tickets-timeline-wrap">
+        <div class="tickets-timeline-label">Timeline · first → last</div>
+        <div id="tickets-timeline" class="tickets-timeline" aria-label="Ticket progress timeline"></div>
+        <p id="tickets-now-line" class="tickets-now-line muted"></p>
+      </section>
+
+      <section class="tickets-board-body">
+        <div class="tickets-columns-head">
+          <span>Board</span>
+          <span class="muted" id="tickets-board-hint">Click a ticket to run it</span>
+        </div>
+        <div id="tickets-columns" class="tickets-columns">
+          <div class="tickets-col" data-col="queued">
+            <h3>To do</h3>
+            <ul class="ticket-list" data-status="queued"></ul>
+          </div>
+          <div class="tickets-col" data-col="in_progress">
+            <h3>In progress</h3>
+            <ul class="ticket-list" data-status="in_progress"></ul>
+          </div>
+          <div class="tickets-col" data-col="review">
+            <h3>Review</h3>
+            <ul class="ticket-list" data-status="review"></ul>
+          </div>
+          <div class="tickets-col" data-col="done">
+            <h3>Done</h3>
+            <ul class="ticket-list" data-status="done"></ul>
+          </div>
+          <div class="tickets-col" data-col="blocked">
+            <h3>Blocked</h3>
+            <ul class="ticket-list" data-status="blocked"></ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
