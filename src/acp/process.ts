@@ -1,3 +1,7 @@
+/**
+ * Supervised agent child process (stdio lines + stderr ring buffer).
+ * Spawns via OS sandbox when configured; emits line events for AcpClient.
+ */
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";

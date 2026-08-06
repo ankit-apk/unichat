@@ -1,3 +1,7 @@
+/**
+ * Data-directory layout helpers (~/.unichat or UNICHAT_DATA).
+ * Creates runs/ under the root; SQLite path is dataRoot/unichat.sqlite.
+ */
 import path from "node:path";
 import os from "node:os";
 import { mkdirSync } from "node:fs";

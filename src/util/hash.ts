@@ -1,3 +1,6 @@
+/**
+ * Content hashing helpers (sha256) and stable JSON stringify for tree ids.
+ */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 

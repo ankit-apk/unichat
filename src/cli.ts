@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * UniChat CLI entrypoint (probe, chat, align run, server bootstrap).
+ * Headless ACP harness over the same orchestrator as the web UI.
+ */
 import { Command } from "commander";
 import path from "node:path";
 import { v4 as uuid } from "uuid";

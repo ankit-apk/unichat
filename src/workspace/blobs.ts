@@ -1,3 +1,7 @@
+/**
+ * Content-addressed blob store (sha256 paths) for patch before/after payloads.
+ * Shared by inventory capture, patch bundles, apply, and diff_view.
+ */
 import path from "node:path";
 import { mkdir, writeFile, readFile, copyFile } from "node:fs/promises";
 import { existsSync } from "node:fs";

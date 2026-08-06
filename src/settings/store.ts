@@ -1,3 +1,7 @@
+/**
+ * Load/patch AppSettings (settings.json under dataRoot).
+ * Merges builtin agent profiles with user overrides and pipeline role assignment.
+ */
 import path from "node:path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type {

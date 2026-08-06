@@ -1,3 +1,8 @@
+/**
+ * Align pipeline orchestrator: isolate → edit → test → Codex RO review →
+ * revise loop → verify → await approval → journaled apply.
+ * Invariant: review concrete isolation state + patch hashes, not plans.
+ */
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";

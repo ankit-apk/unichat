@@ -1,3 +1,8 @@
+/**
+ * Shared domain types and Zod schemas for UniChat.
+ * Run states, patch/inventory shapes, settings, plans, and task context.
+ * Source of truth for cross-package contracts (see docs/DESIGN.md).
+ */
 import { z } from "zod";
 
 /** Durable run states — see DESIGN.md §10 */

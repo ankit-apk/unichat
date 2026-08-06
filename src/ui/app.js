@@ -1,3 +1,7 @@
+/**
+ * UniChat browser UI: conversations, align pipeline timeline, permissions,
+ * settings, plan board, and selective apply. Talks to the local Express API.
+ */
 const $ = (id) => document.getElementById(id);
 
 let currentConversationId = null;

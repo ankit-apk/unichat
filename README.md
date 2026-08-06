@@ -1,69 +1,169 @@
 # UniChat
 
-Multi-agent coding chat over **ACP v1**: **Grok Build** edits in an isolated workspace, tests run, **Codex** reviews the **concrete** tree/diff, deterministic gates enforce alignment, then a **journaled apply** merges changes into the live project.
+**Multi-agent coding chat over ACP v1** — Grok Build edits in an isolated workspace, tests run under the same sandbox, Codex reviews the **concrete** tree and patch bundle, deterministic gates enforce alignment, then a **journaled apply** merges changes into the live project.
 
-Design docs: [`docs/`](docs/) · Agent memory: [`AGENTS.md`](AGENTS.md) · Compat: [`COMPAT.md`](COMPAT.md)
+> **Status:** experimental / pre-1.0. Design is closed; core pipeline (phases 0–9) is implemented. Live multi-agent runs need local Grok/Codex auth. Offline unit tests do not call models.
 
-## Pipeline
+UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestrates**, **isolates**, **gates**, and **applies**.
+
+## Features
+
+- **ACP v1 client** for Grok Build (`grok agent stdio`) and Codex (pinned `@agentclientprotocol/codex-acp`)
+- **Isolated workspaces** per run (CoW/copy — never hardlink writable project files; never copy live `.git`)
+- **Self-contained patch bundles** (`before` / `after` per path, hashes, blobs)
+- **Concrete-state review** — Codex reviews the real isolation tree + patch, not a plan-only narrative
+- **Deterministic gates** (stable hash, tests, verify) — not “both models said OK”
+- **Journaled, recoverable apply** with lock, rollback bundle, destination verify, quarantine on ambiguity
+- **Modes:** Auto, Ask, Change, Plan, Implement (ticket-driven follow-on from Plan)
+- **Web UI + CLI** with conversation history (SQLite), selective apply, permissions, cancel
+- **Local-first safety:** loopback bind, API token, optional OS sandbox (macOS seatbelt / Linux bwrap)
+
+## Architecture
 
 ```
-baseline → isolate → edit (Grok) → test → review concrete state (Codex RO)
-  → revise… → verify unchanged → journaled apply → verify destination
+capture exact baseline
+  → isolate (CoW/copy; no project hardlinks; no live .git copy)
+  → edit (Grok, RW isolation)
+  → test (same isolation + sandbox)
+  → review concrete state (Codex, OS/FS read-only)
+  → revise… (loop under max_rounds)
+  → verify unchanged review surface (required)
+  → journaled, locked, recoverable apply
+  → verify destination
+  → quarantine on ambiguity
 ```
 
-## Setup
+Baseline modes: **`include_local`** (default) | **`from_head`**.
+
+## Requirements
+
+| Requirement | Notes |
+|-------------|--------|
+| **Node.js ≥ 20** | TypeScript ESM project |
+| **npm** | Use lockfile (`npm ci` in CI) |
+| **Grok Build** (optional, live edit) | `grok` on `PATH`, authenticated; automated runs use `--no-auto-update` |
+| **Codex + codex-acp** (optional, live review) | Codex CLI + pinned `@agentclientprotocol/codex-acp` (no production `npx -y`) |
+
+## Quick start
 
 ```bash
-npm install
+npm ci
 npm test
 npm run build
 ```
 
-Requires:
-
-- Node ≥ 20  
-- `grok` on PATH (authenticated) for live Grok runs  
-- Codex CLI + pinned `@agentclientprotocol/codex-acp` for live review  
-
-## CLI
+### Probe agents (live auth)
 
 ```bash
-# Probe agents
 npx tsx src/cli.ts probe grok "say hi"
 npx tsx src/cli.ts probe codex "say hi"
-npx tsx src/cli.ts probe-matrix
+npm run probe:matrix
+```
 
-# Isolate a folder (no agents)
+### Isolate only (no agents)
+
+```bash
 npx tsx src/cli.ts isolate /path/to/project --mode include_local
+```
 
-# Full align pipeline
+### Full align pipeline (CLI)
+
+```bash
 npx tsx src/cli.ts chat --folder /path/to/project --test "npm test" "Add a hello function"
-
-# Approve apply
 npx tsx src/cli.ts apply <runId>
 npx tsx src/cli.ts timeline <conversationId>
 npx tsx src/cli.ts list
+```
 
-# Web UI
+### Web UI
+
+```bash
 npx tsx src/cli.ts serve --port 8787
 # open http://127.0.0.1:8787
 ```
 
+After build: `node dist/cli.js serve --port 8787` (or `npm start` with args).
+
 Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 
-## Architecture (code map)
+## Modes
+
+| Mode | Behavior |
+|------|----------|
+| **Auto** | Infer Ask vs Change (etc.) from the prompt |
+| **Ask** | Read-only Q&A; no patches |
+| **Change** | Full edit → test → review → gates → apply path (optional skip second-agent review via settings) |
+| **Plan** | Read-only structured plan (goals, risks, steps, tickets); optional second-agent RO critique |
+| **Implement** | Execute queued tickets from a stored plan (not an ambient default mode) |
+
+Legacy aliases: `full` → change; `fast` → change with skip-review.
+
+## Safety model
+
+1. **Review concrete state, not plans** — Codex sees isolation + patch bundle hashes; final verify is required.
+2. **One isolated tree per run** — no shared live writers; CoW/copy only; no hardlinks of user files; no live `.git` copy.
+3. **ACP roots ≠ security** — paths canonicalized; client FS gated; agents OS-sandboxed when available; per-root RO/RW.
+4. **Authoritative diff = inventory/patch bundle**, not ACP `fs/write` telemetry.
+5. **Journaled apply** — lock, WAL journal, rollback, destination verify; quarantine when ambiguous; no recursive dir wipe.
+6. **Consensus = deterministic gates**, not model-written JSON alone.
+
+Hard invariants are listed in [AGENTS.md](AGENTS.md). Report security issues per [SECURITY.md](SECURITY.md).
+
+## Configuration
+
+| Variable / path | Purpose |
+|-----------------|---------|
+| `UNICHAT_DATA` | Data root (default `~/.unichat`) |
+| `--data <dir>` | CLI override for data root |
+| `UNICHAT_API_TOKEN` | API token (else auto-created at `$UNICHAT_DATA/api-token`) |
+| `UNICHAT_ALLOW_INSECURE=1` | Disable API auth (explicit opt-out) |
+| `UNICHAT_DISABLE_SANDBOX=1` | Disable OS sandbox (debug) |
+| `UNICHAT_GROK_PATH` | Override Grok binary |
+| `UNICHAT_CODEX_ACP_COMMAND` / `UNICHAT_CODEX_ACP_ARGS` | Override Codex ACP launcher |
+
+Server binds to **127.0.0.1** by default. Token is printed on serve when auth is enabled.
+
+## Project layout
 
 | Path | Responsibility |
 |------|----------------|
-| `src/acp/` | Process supervision + ACP v1 client + agent registry |
-| `src/workspace/` | Policy, inventory, blobs, isolation (no hardlinks, no live `.git` copy) |
+| `src/acp/` | Process supervision, ACP v1 client, agent registry |
+| `src/agents/` | Model / profile helpers |
+| `src/workspace/` | Policy, inventory, blobs, baseline, isolation |
 | `src/patch/` | Self-contained before/after patch bundles |
 | `src/apply/` | Journaled, locked, recoverable apply |
-| `src/orchestrator/` | Align loop, gates, tests |
-| `src/store/` | SQLite timeline, runs, transcripts |
-| `src/ui/` + `src/server.ts` | Web timeline UI + API |
-| `src/cli.ts` | CLI entry |
+| `src/orchestrator/` | Align loop, modes, gates, handoff, session pool, run control |
+| `src/sandbox/` | OS sandbox spawn (seatbelt / bwrap / env-only) |
+| `src/permissions/` | Permission queue / broker |
+| `src/store/` | SQLite conversations, runs, timeline |
+| `src/server.ts` + `src/server/` | HTTP API, auth, loopback guards |
+| `src/settings/` | App settings store |
+| `src/ui/` | Web timeline / chat UI |
+| `src/cli.ts` | CLI entry (`unichat` bin → `dist/cli.js`) |
+| `src/retention/` | Run dir / event cleanup |
+| `COMPAT.md` | Pinned ACP SDK / adapter versions |
+| `docs/` | Design, decisions, plan, wishlist |
 
-## Status
+## Docs
 
-Implemented per closed design (phases 0–9 core). Live multi-agent runs depend on local Grok/Codex auth. Offline unit tests cover isolation, patch, apply, and gates without calling models.
+| Doc | Purpose |
+|-----|---------|
+| [AGENTS.md](AGENTS.md) | Hard invariants (read first for agents) |
+| [docs/README.md](docs/README.md) | Documentation index + reading order |
+| [docs/DESIGN.md](docs/DESIGN.md) | Closed product/technical design |
+| [docs/ACP.md](docs/ACP.md) | ACP roles and wiring |
+| [docs/AGENTIC_PLAN.md](docs/AGENTIC_PLAN.md) | Phased implementation plan |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Decision log |
+| [docs/PIPELINE_STRATEGY.md](docs/PIPELINE_STRATEGY.md) | Checkpoints, retry, sticky sessions |
+| [docs/STABILIZATION.md](docs/STABILIZATION.md) | Auth, sandbox, recovery, contracts |
+| [docs/WISHLIST.md](docs/WISHLIST.md) | Product wishlist |
+| [docs/MEMORY.md](docs/MEMORY.md) | Working memory / chronology |
+| [COMPAT.md](COMPAT.md) | Version pins and probe matrix |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Please respect the invariants in [AGENTS.md](AGENTS.md). Security reports: [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 UniChat contributors

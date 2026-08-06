@@ -1,3 +1,7 @@
+/**
+ * Policy-filtered tree inventory and stable tree-id hashing.
+ * Walks isolation/destination trees; optional content-addressed blob capture.
+ */
 import path from "node:path";
 import {
   readdir,

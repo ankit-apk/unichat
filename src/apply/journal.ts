@@ -1,3 +1,8 @@
+/**
+ * Journaled, locked apply of patch bundles onto the destination tree.
+ * WAL journal + per-entry before/after preconditions; rollback recoverable.
+ * Invariant: not filesystem-atomic; quarantine on ambiguity; no recursive dir wipe.
+ */
 import path from "node:path";
 import {
   mkdir,

@@ -1,3 +1,7 @@
+/**
+ * Built-in ACP agent profiles (Grok Build, Codex) and launch resolution.
+ * Invariant: pin codex-acp from node_modules — never production `npx -y`.
+ */
 import { createRequire } from "node:module";
 import path from "node:path";
 import { existsSync } from "node:fs";

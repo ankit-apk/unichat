@@ -1,3 +1,7 @@
+/**
+ * Sticky ACP sessions per conversation/role/agent for multi-turn continuity.
+ * Reuses live clients; resets on /reset or conversation epoch change.
+ */
 import type { AgentConfig } from "../types.js";
 import { AcpClient } from "../acp/client.js";
 import type { UniChatStore } from "../store/db.js";

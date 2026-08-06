@@ -1,3 +1,7 @@
+/**
+ * Agent model/reasoning catalogs for Settings UI.
+ * Parses CLI listings (grok models, codex debug models) and ACP session options.
+ */
 import { spawn } from "node:child_process";
 import type { AgentProfile, SessionOptionValue } from "../types.js";
 

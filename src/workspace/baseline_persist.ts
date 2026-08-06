@@ -1,3 +1,7 @@
+/**
+ * Persist and reload baseline inventory for a run workdir.
+ * Invariant: later rounds must not re-scan an edited tree as baseline.
+ */
 import path from "node:path";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";

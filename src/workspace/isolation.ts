@@ -1,3 +1,8 @@
+/**
+ * Per-run workspace isolation (CoW/reflink or full copy; never hardlink project files).
+ * from_head: git archive only — fails closed if archive fails (no worktree sharing live .git).
+ * include_local: policy-filtered tree copy without live .git.
+ */
 import path from "node:path";
 import {
   mkdir,
@@ -46,7 +51,8 @@ export interface IsolateOptions {
 /**
  * Materialize isolation.
  * - Never hardlink project files (CoW/reflink when available, else full copy).
- * - Never copy live .git; from_head uses disposable worktree; include_local uses full tree copy sans .git.
+ * - Never copy live .git; from_head uses git archive (fails closed — no worktree fallback);
+ *   include_local uses full tree copy sans .git.
  */
 export async function createIsolation(
   opts: IsolateOptions,
@@ -62,8 +68,7 @@ export async function createIsolation(
   });
 
   if (opts.mode === "from_head" && isGitRepo(destinationRoot)) {
-    // Prefer git archive (no shared worktree/refs) over worktree to reduce
-    // risk of agents mutating the source repo's git metadata.
+    // git archive only (no worktree / shared gitdir into live repo).
     await materializeFromHead(destinationRoot, runIso);
   } else {
     await materializeIncludeLocal(destinationRoot, runIso, policy);
@@ -126,7 +131,7 @@ async function materializeFromHead(
 
   await mkdir(isolationPath, { recursive: true });
 
-  // Prefer git archive: no shared worktree, no .git in isolation, no ref coupling.
+  // git archive only: no shared worktree, no .git in isolation, no ref coupling.
   const { spawn } = await import("node:child_process");
   const archiveOk = await new Promise<boolean>((resolve) => {
     const git = spawn("git", ["-C", destRoot, "archive", head], {

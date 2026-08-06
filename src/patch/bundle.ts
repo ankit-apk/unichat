@@ -1,3 +1,8 @@
+/**
+ * Authoritative patch bundle: baseline vs isolation inventory diff.
+ * Each entry is self-contained (before + after presence/type/mode/hash/blob).
+ * Invariant: this bundle — not ACP fs/write telemetry — is the source of truth.
+ */
 import path from "node:path";
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import type {

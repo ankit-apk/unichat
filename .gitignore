@@ -1,10 +1,30 @@
+# Dependencies & build
 node_modules/
 dist/
+coverage/
+.turbo/
+
+# Local data & databases
+.unichat/
 *.sqlite
 *.sqlite-*
-.DS_Store
+
+# Secrets & env
 .env
-.unichat/
-coverage/
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+**/api-token
+
+# Logs & OS
 *.log
-.turbo/
+.DS_Store
+Thumbs.db
+
+# Editors (optional local; keep if you prefer committed settings)
+.idea/
+.vscode/
+*.swp
+*~

@@ -1,3 +1,7 @@
+/**
+ * Build unified diffs for a run from its patch bundle + content-addressed blobs.
+ * Used by the UI review surface; never treats ACP write telemetry as authoritative.
+ */
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";

@@ -1,5 +1,8 @@
+/**
+ * Plan-mode parsing, ticket queue helpers, and agent prompt builders.
+ * Converts free-form plan replies into ConversationPlan + implement prompts.
+ */
 import type { ConversationPlan, PlanTicket } from "../types.js";
-import { v4 as uuid } from "uuid";
 
 /**
  * Parse a plan-mode agent reply into structured goals/steps/tickets.
@@ -280,6 +283,3 @@ ${user}
 Implement ONLY this ticket. Do not start other tickets.
 When done, summarize what you changed for this ticket.`;
 }
-
-// silence unused uuid if not used
-void uuid;

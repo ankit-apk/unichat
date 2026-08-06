@@ -1,3 +1,8 @@
+/**
+ * Deterministic consensus gates for the align pipeline.
+ * Schema, findings, tests, tree-hash stability, and final-verify must pass.
+ * Invariant: model-written "aligned" alone is never sufficient.
+ */
 import type { GateResult, ReviewResult } from "../types.js";
 
 export function evaluateGates(input: {

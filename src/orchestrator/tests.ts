@@ -1,3 +1,7 @@
+/**
+ * Run user-configured tests inside the isolation tree under the OS sandbox.
+ * Invariant: same sandbox as agent work; post-test tree drift fails stable-hash gate.
+ */
 import path from "node:path";
 import { spawnSandboxed } from "../sandbox/spawn.js";
 

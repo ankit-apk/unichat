@@ -1,3 +1,8 @@
+/**
+ * Local Express API + static UI for UniChat.
+ * Serves conversations, runs, permissions, settings, and git helpers.
+ * Auth/origin guards apply unless UNICHAT_ALLOW_INSECURE is set.
+ */
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

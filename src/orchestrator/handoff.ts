@@ -1,3 +1,7 @@
+/**
+ * Reviewer handoff routing: approve / request_revision / block / soft_skip.
+ * Parses agent JSON + structured ReviewResult; maxRounds is a ceiling elsewhere.
+ */
 import type { ReviewResult } from "../types.js";
 import { needsRevision } from "./gates.js";
 

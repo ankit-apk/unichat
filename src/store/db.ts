@@ -1,3 +1,7 @@
+/**
+ * SQLite persistence for conversations, runs, timeline events, and sessions.
+ * WAL mode; UniChat run timeline is never rebuilt from agent session/load replay.
+ */
 import Database from "better-sqlite3";
 import path from "node:path";
 import { mkdirSync } from "node:fs";

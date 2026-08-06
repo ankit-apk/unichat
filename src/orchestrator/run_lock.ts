@@ -1,4 +1,7 @@
-/** Serialize runs per conversation so sessions/isolation are not shared concurrently. */
+/**
+ * Per-conversation async mutex for align runs.
+ * Invariant: never share sessions/isolation across concurrent writers.
+ */
 const locks = new Map<string, Promise<void>>();
 
 export async function withConversationLock<T>(

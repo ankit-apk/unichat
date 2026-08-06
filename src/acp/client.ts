@@ -1,3 +1,8 @@
+/**
+ * ACP v1 JSON-RPC client over agent stdio.
+ * Gates fs/* to declared roots; capability-gates optional methods.
+ * Invariant: messageId is the whole message (replay reduces then atomic-replaces).
+ */
 import { EventEmitter } from "node:events";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";

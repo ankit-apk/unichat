@@ -1,8 +1,32 @@
 {
   "name": "unichat",
   "version": "0.1.0",
-  "description": "Multi-agent ACP chat: Grok + Codex with isolated edit, concrete review, journaled apply",
+  "description": "Multi-agent ACP coding chat: isolated Grok edit, concrete Codex review, deterministic gates, journaled apply",
+  "license": "MIT",
   "type": "module",
+  "keywords": [
+    "acp",
+    "agent-client-protocol",
+    "multi-agent",
+    "grok",
+    "codex",
+    "orchestrator",
+    "code-review",
+    "isolation",
+    "developer-tools"
+  ],
+  "author": "",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CODE_OF_CONDUCT.md",
+    "AGENTS.md",
+    "COMPAT.md",
+    "docs"
+  ],
   "bin": {
     "unichat": "./dist/cli.js"
   },

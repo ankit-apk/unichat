@@ -1,3 +1,7 @@
+/**
+ * Path safety: resolve under roots, detect escapes/symlinks, case collisions.
+ * Used by ACP fs gates and journaled apply destination checks.
+ */
 import path from "node:path";
 import { realpathSync, lstatSync, existsSync } from "node:fs";
 

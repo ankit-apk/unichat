@@ -19,7 +19,8 @@ UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestr
 |------|--------|
 | Design | **Closed** (implementation-ready) |
 | Code / scaffold | **Implemented** — CLI, orchestrator, isolation, patch, apply, SQLite, web UI |
-| Next build step | Live auth smoke (`probe` / `chat`), harden sandbox, optional three-way merge |
+| Open-source polish | **Done** — LICENSE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CI, README |
+| Next build step | Live auth smoke (`probe` / `chat`), harden sandbox, optional three-way merge; **personas / workflows wishlist** ([docs/WISHLIST.md](docs/WISHLIST.md)); phase 10 registry / parallel isolations |
 
 ## Hard invariants (do not violate)
 
@@ -61,6 +62,9 @@ Baseline modes: **`include_local`** (default) | **`from_head`**. Dirty worktree-
 | [docs/ACP.md](docs/ACP.md) | ACP roles, methods, Grok/Codex wiring |
 | [docs/AGENTIC_PLAN.md](docs/AGENTIC_PLAN.md) | Phased implementation plan |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Decision log (what we rejected and why) |
+| [docs/PIPELINE_STRATEGY.md](docs/PIPELINE_STRATEGY.md) | Checkpoints, retry, sticky sessions |
+| [docs/STABILIZATION.md](docs/STABILIZATION.md) | Auth, sandbox, recovery, contracts |
+| [docs/WISHLIST.md](docs/WISHLIST.md) | Product wishlist |
 
 ## Implementation order (do not skip ahead)
 

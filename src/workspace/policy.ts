@@ -1,3 +1,7 @@
+/**
+ * Inclusion policy for baseline/isolation scans (gitignore + secret/ignore globs).
+ * Policy version is embedded in inventories for replay safety.
+ */
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { isIgnoredByGitignore, parseGitignore } from "../util/gitignore.js";
