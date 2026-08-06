@@ -8,11 +8,17 @@ import type {
   AgentConfig,
   AgentProfile,
   AppSettings,
+  Persona,
   PipelineSettings,
   SessionOptionValue,
+  Workflow,
 } from "../types.js";
 import { defaultAgents } from "../acp/registry.js";
 import { applyConfigDefaultsToLaunch } from "../agents/models.js";
+import {
+  defaultExamplePersonas,
+  defaultExampleWorkflow,
+} from "../orchestrator/personas.js";
 
 const SETTINGS_FILE = "settings.json";
 
@@ -46,6 +52,9 @@ export function defaultSettings(): AppSettings {
   if (codex && !codex.rolesAllowed.includes("primary")) {
     // keep reviewer-focused; still allow listing as primary if user insists later
   }
+  const personas = defaultExamplePersonas(agents);
+  const workflows =
+    personas.length >= 2 ? [defaultExampleWorkflow()] : [];
   return {
     pipeline: {
       editorAgentId: "grok",
@@ -61,8 +70,11 @@ export function defaultSettings(): AppSettings {
       notificationSounds: true,
       clarifyFirst: false,
       reviewPlanWithSecondAgent: false,
+      defaultWorkflowId: null,
     },
     agents,
+    personas,
+    workflows,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -110,9 +122,24 @@ function mergeBuiltin(saved: AppSettings): AppSettings {
     ...defaultSettings().pipeline,
     ...(saved?.pipeline ?? {}),
   };
+  let personas: Persona[] = Array.isArray(saved?.personas)
+    ? saved.personas
+    : [];
+  let workflows: Workflow[] = Array.isArray(saved?.workflows)
+    ? saved.workflows
+    : [];
+  // First-run seed when upgrading old settings.json without personas
+  if (!personas.length && !saved?.personas) {
+    personas = defaultExamplePersonas(agents);
+    if (personas.length >= 2 && !workflows.length) {
+      workflows = [defaultExampleWorkflow()];
+    }
+  }
   return {
     pipeline,
     agents,
+    personas,
+    workflows,
     updatedAt: saved?.updatedAt || new Date().toISOString(),
   };
 }
@@ -148,12 +175,16 @@ export function patchSettings(
   patch: Partial<{
     pipeline: Partial<PipelineSettings>;
     agents: AgentProfile[];
+    personas: Persona[];
+    workflows: Workflow[];
   }>,
 ): AppSettings {
   const current = loadSettings(dataRoot);
   const next: AppSettings = {
     pipeline: { ...current.pipeline, ...(patch.pipeline ?? {}) },
     agents: patch.agents ?? current.agents,
+    personas: patch.personas ?? current.personas ?? [],
+    workflows: patch.workflows ?? current.workflows ?? [],
     updatedAt: new Date().toISOString(),
   };
   return saveSettings(dataRoot, next);

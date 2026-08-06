@@ -47,6 +47,8 @@
         <button type="button" class="settings-nav active" data-settings-section="general">General</button>
         <button type="button" class="settings-nav" data-settings-section="agents">Agents</button>
         <button type="button" class="settings-nav" data-settings-section="pipeline">Pipeline</button>
+        <button type="button" class="settings-nav" data-settings-section="personas">Personas</button>
+        <button type="button" class="settings-nav" data-settings-section="workflows">Workflows</button>
         <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
       </div>
 
@@ -179,6 +181,12 @@
                     <option value="ask">Ask only</option>
                     <option value="change">Make a change</option>
                     <option value="plan">Create a plan</option>
+                  </select>
+                </label>
+                <label class="mode-label" title="Custom multi-persona workflow (optional)">
+                  <span class="sr-only">Workflow</span>
+                  <select id="chat-workflow">
+                    <option value="">Default pipeline</option>
                   </select>
                 </label>
                 <span id="status" class="status-pill"></span>
@@ -327,6 +335,30 @@
               <strong>Auto</strong> routes questions → Ask, edits → Change.
               <strong>Plan</strong> is read-only; open <strong>Tickets</strong> to start implementation (not a permanent mode).
             </div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-section="personas" id="sec-personas" hidden>
+          <div class="settings-card">
+            <h3>Personas</h3>
+            <p class="section-desc">
+              Named cast members with a system prompt over a connected agent (e.g. David on Grok, Lucy on Codex).
+              Personas are prompt-layer only — isolation and apply rules still apply.
+            </p>
+            <div id="personas-list" class="personas-list"></div>
+            <button type="button" class="secondary" id="btn-persona-add">Add persona</button>
+          </div>
+        </section>
+
+        <section class="settings-section" data-section="workflows" id="sec-workflows" hidden>
+          <div class="settings-card">
+            <h3>Workflows</h3>
+            <p class="section-desc">
+              Multi-step pipelines using personas (e.g. David proposes → Lucy reviews → Luke plans → Drake critiques).
+              Pick a workflow in the composer to run it instead of the stock pipeline.
+            </p>
+            <div id="workflows-list" class="workflows-list"></div>
+            <button type="button" class="secondary" id="btn-workflow-add">Add workflow</button>
           </div>
         </section>
 

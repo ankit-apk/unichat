@@ -162,6 +162,7 @@ export type ConversationMode =
   | "change"
   | "plan"
   | "implement"
+  | "workflow"
   | "full"
   | "fast";
 
@@ -240,11 +241,67 @@ export interface PipelineSettings {
   clarifyFirst?: boolean;
   /** When true, Plan mode runs a second-agent RO critique after the plan. */
   reviewPlanWithSecondAgent?: boolean;
+  /** Optional default custom workflow id for composer. */
+  defaultWorkflowId?: string | null;
+}
+
+/**
+ * Named cast member: display identity + system prompt over a backing ACP agent.
+ * Prompt-layer only — security remains isolation / FS mediation / sandbox / apply.
+ */
+export interface Persona {
+  id: string;
+  name: string;
+  /** Agent profile id (e.g. grok, codex). */
+  agentId: string;
+  /** System / persona instructions prepended to step prompts. */
+  systemPrompt: string;
+  /** Preferred FS posture for orchestration (hint; job may override). */
+  access?: "read-only" | "read-write";
+  /** Optional ACP session config overrides (model, thinking, …). */
+  configDefaults?: Record<string, SessionOptionValue>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What a workflow step asks the persona to do. */
+export type WorkflowStepJob =
+  | "ask"
+  | "plan"
+  | "review_plan"
+  | "edit"
+  | "review"
+  | "implement"
+  | "custom";
+
+export interface WorkflowStep {
+  id: string;
+  personaId: string;
+  job: WorkflowStepJob;
+  /** Short UI label (e.g. "Propose", "Strict review"). */
+  label?: string;
+  /** Extra step instructions beyond the persona system prompt. */
+  instructions?: string;
+  /** Pause for human before continuing to the next step. */
+  awaitApproval?: boolean;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  description?: string;
+  steps: WorkflowStep[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AppSettings {
   pipeline: PipelineSettings;
   agents: AgentProfile[];
+  /** Named personas (David, Lucy, …) for custom workflows. */
+  personas?: Persona[];
+  /** User-defined multi-step persona pipelines. */
+  workflows?: Workflow[];
   updatedAt: string;
 }
 

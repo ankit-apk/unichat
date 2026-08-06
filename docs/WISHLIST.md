@@ -99,11 +99,13 @@ Flow:
 | 12 | “Do not ask permissions” option | **Done** — named Pipeline setting |
 | 13 | Notification tones | **Done** — soft WebAudio cues + toggle |
 | 14 | Git branch: show, create, switch, sync | **Done** — branch chip + `/api/git/*` |
-| 15 | Personas + custom multi-agent workflows | **Wishlist** |
+| 15 | Personas + custom multi-agent workflows | **Done** — Settings Personas/Workflows + composer picker + `executeWorkflowRun` |
 
 ---
 
-## 15. Personas + workflow builder (Settings)
+## 15. Personas + workflow builder (Settings) — **Done (2026-08-06)**
+
+**Implemented:** Settings → Personas / Workflows; composer workflow select; `src/orchestrator/personas.ts` + `workflow.ts`; settings persistence; example cast (David/Lucy/Luke/Drake) seeded on first run.
 
 **Problem:** Pipeline slots are fixed (editor / reviewer) and agent identity is the CLI profile (Grok, Codex), not a named role with its own system prompt. Users want castable “people” (David, Lucy, Luke, Drake) and explicit multi-step handoffs beyond the stock edit→review loop.
 

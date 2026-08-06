@@ -1750,3 +1750,38 @@ button.compact { padding: 0.42rem 0.68rem; font-size: 0.78rem; }
   .live-stage-steps { display: none; }
   .branch-chip { max-width: 7rem; }
 }
+
+/* Personas & workflows settings */
+.personas-list, .workflows-list { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 0.85rem; }
+.persona-card, .workflow-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem;
+  background: var(--panel-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.persona-card h4, .workflow-card h4 { margin: 0; font-size: 0.9rem; }
+.persona-card label, .workflow-card label { font-size: 0.72rem; color: var(--muted); display: flex; flex-direction: column; gap: 0.25rem; }
+.persona-card input, .persona-card select, .persona-card textarea,
+.workflow-card input, .workflow-card select, .workflow-card textarea {
+  width: 100%; font-size: 0.8rem;
+}
+.persona-card textarea, .workflow-card textarea { min-height: 4.5rem; resize: vertical; font-family: var(--font); }
+.persona-card-actions, .workflow-card-actions { display: flex; gap: 0.45rem; justify-content: flex-end; }
+.wf-steps { display: flex; flex-direction: column; gap: 0.45rem; }
+.wf-step-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1.4fr auto;
+  gap: 0.4rem;
+  align-items: end;
+  padding: 0.45rem;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.wf-step-row label { margin: 0; }
+@media (max-width: 700px) {
+  .wf-step-row { grid-template-columns: 1fr 1fr; }
+}

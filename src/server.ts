@@ -18,6 +18,7 @@ import {
   resetConversationSessions,
   approveMoreCycles,
 } from "./orchestrator/run.js";
+import { executeWorkflowRun } from "./orchestrator/workflow.js";
 import { withConversationLock } from "./orchestrator/run_lock.js";
 import { cancelRun } from "./orchestrator/run_control.js";
 import type {
@@ -162,6 +163,8 @@ export async function startServer(opts: {
       const body = req.body as {
         pipeline?: Partial<PipelineSettings>;
         agents?: AgentProfile[];
+        personas?: import("./types.js").Persona[];
+        workflows?: import("./types.js").Workflow[];
       };
       const next = patchSettings(opts.dataRoot, body);
       res.json(next);
@@ -630,6 +633,8 @@ export async function startServer(opts: {
       ticketId?: string;
       clarifyFirst?: boolean;
       reviewPlanWithSecondAgent?: boolean;
+      /** Run a custom multi-persona workflow instead of stock modes. */
+      workflowId?: string;
     };
     if (!body.folder || !body.prompt) {
       res.status(400).json({ error: "folder and prompt required" });
@@ -778,8 +783,34 @@ export async function startServer(opts: {
       permissionBroker.on("request", onPerm);
       permissionBroker.on("soft_expired", onSoft);
       try {
-        const run = await withConversationLock(conversationId, () =>
-          executeAlignRun({
+        const workflowId =
+          body.workflowId ||
+          (mode === "workflow"
+            ? settings.pipeline.defaultWorkflowId || undefined
+            : undefined) ||
+          undefined;
+
+        const run = await withConversationLock(conversationId, () => {
+          if (workflowId) {
+            return executeWorkflowRun({
+              store,
+              dataRoot: opts.dataRoot,
+              conversationId,
+              destinationRoot: dest,
+              prompt: body.prompt,
+              workflowId,
+              baselineMode:
+                body.baselineMode ?? settings.pipeline.defaultBaselineMode,
+              testCommand:
+                (body.testCommand ?? settings.pipeline.defaultTestCommand) ||
+                undefined,
+              maxRounds: body.maxRounds ?? settings.pipeline.maxRounds,
+              autoApply: body.autoApply ?? settings.pipeline.autoApplyDefault,
+              autoApprovePermissions: autoApprove,
+              onEvent: (ev) => write({ type: "event", event: ev }),
+            });
+          }
+          return executeAlignRun({
             store,
             dataRoot: opts.dataRoot,
             conversationId,
@@ -804,8 +835,8 @@ export async function startServer(opts: {
               body.reviewPlanWithSecondAgent ??
               settings.pipeline.reviewPlanWithSecondAgent === true,
             onEvent: (ev) => write({ type: "event", event: ev }),
-          }),
-        );
+          });
+        });
         write({ type: "done", run });
       } finally {
         permissionBroker.off("request", onPerm);

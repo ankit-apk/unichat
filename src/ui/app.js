@@ -750,6 +750,9 @@ async function loadSettingsIntoForm() {
 
   renderAgentCards();
   fillPipelineSelects();
+  renderPersonasList();
+  renderWorkflowsList();
+  fillWorkflowSelect();
   if (!$("settings-status").textContent.includes("unavailable")) {
     $("settings-status").textContent = "";
   }
@@ -983,9 +986,272 @@ function collectSettingsFromForm() {
         : true,
       clarifyFirst: !!$("set-clarify-first")?.checked,
       reviewPlanWithSecondAgent: !!$("set-review-plan")?.checked,
+      defaultWorkflowId: $("chat-workflow")?.value || null,
     },
     agents,
+    personas: collectPersonasFromForm(),
+    workflows: collectWorkflowsFromForm(),
   };
+}
+
+function newLocalId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function agentOptionsHtml(selected) {
+  const agents = (appSettings?.agents || []).filter((a) => a.enabled);
+  return agents
+    .map(
+      (a) =>
+        `<option value="${escapeHtml(a.id)}"${a.id === selected ? " selected" : ""}>${escapeHtml(a.name)}</option>`,
+    )
+    .join("");
+}
+
+function personaOptionsHtml(selected) {
+  return (appSettings?.personas || [])
+    .map(
+      (p) =>
+        `<option value="${escapeHtml(p.id)}"${p.id === selected ? " selected" : ""}>${escapeHtml(p.name)}</option>`,
+    )
+    .join("");
+}
+
+function renderPersonasList() {
+  const root = $("personas-list");
+  if (!root || !appSettings) return;
+  if (!Array.isArray(appSettings.personas)) appSettings.personas = [];
+  root.innerHTML = appSettings.personas
+    .map(
+      (p, i) => `<div class="persona-card" data-persona-idx="${i}">
+      <h4>${escapeHtml(p.name || "Persona")}</h4>
+      <label>Name<input type="text" data-p-field="name" value="${escapeHtml(p.name || "")}" /></label>
+      <label>Backing agent
+        <select data-p-field="agentId">${agentOptionsHtml(p.agentId)}</select>
+      </label>
+      <label>Access
+        <select data-p-field="access">
+          <option value="read-write"${p.access !== "read-only" ? " selected" : ""}>read-write</option>
+          <option value="read-only"${p.access === "read-only" ? " selected" : ""}>read-only</option>
+        </select>
+      </label>
+      <label>System prompt
+        <textarea data-p-field="systemPrompt">${escapeHtml(p.systemPrompt || "")}</textarea>
+      </label>
+      <div class="persona-card-actions">
+        <button type="button" class="ghost compact" data-persona-del="${i}">Delete</button>
+      </div>
+    </div>`,
+    )
+    .join("") || `<p class="muted">No personas yet. Add one to cast named agents.</p>`;
+
+  root.querySelectorAll("[data-p-field]").forEach((el) => {
+    el.addEventListener("input", () => {
+      markDirty();
+      syncPersonasFromDom();
+      fillWorkflowSelect();
+      renderWorkflowsList();
+    });
+    el.addEventListener("change", () => {
+      markDirty();
+      syncPersonasFromDom();
+    });
+  });
+  root.querySelectorAll("[data-persona-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.getAttribute("data-persona-del"));
+      appSettings.personas.splice(i, 1);
+      markDirty();
+      renderPersonasList();
+      renderWorkflowsList();
+      fillWorkflowSelect();
+    });
+  });
+}
+
+function syncPersonasFromDom() {
+  if (!appSettings) return;
+  const cards = document.querySelectorAll(".persona-card");
+  const next = [];
+  cards.forEach((card, i) => {
+    const prev = appSettings.personas[i] || {};
+    const get = (f) => card.querySelector(`[data-p-field="${f}"]`)?.value ?? "";
+    next.push({
+      id: prev.id || newLocalId("persona"),
+      name: get("name") || "Persona",
+      agentId: get("agentId") || "grok",
+      systemPrompt: get("systemPrompt") || "",
+      access: get("access") === "read-only" ? "read-only" : "read-write",
+      configDefaults: prev.configDefaults || {},
+      createdAt: prev.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  });
+  appSettings.personas = next;
+}
+
+function collectPersonasFromForm() {
+  syncPersonasFromDom();
+  return appSettings?.personas || [];
+}
+
+const WF_JOBS = [
+  "ask",
+  "plan",
+  "review_plan",
+  "edit",
+  "review",
+  "implement",
+  "custom",
+];
+
+function renderWorkflowsList() {
+  const root = $("workflows-list");
+  if (!root || !appSettings) return;
+  if (!Array.isArray(appSettings.workflows)) appSettings.workflows = [];
+  syncPersonasFromDom();
+  root.innerHTML = appSettings.workflows
+    .map((w, wi) => {
+      const steps = (w.steps || [])
+        .map(
+          (s, si) => `<div class="wf-step-row" data-wf="${wi}" data-step="${si}">
+          <label>Persona
+            <select data-s-field="personaId">${personaOptionsHtml(s.personaId)}</select>
+          </label>
+          <label>Job
+            <select data-s-field="job">
+              ${WF_JOBS.map(
+                (j) =>
+                  `<option value="${j}"${s.job === j ? " selected" : ""}>${j}</option>`,
+              ).join("")}
+            </select>
+          </label>
+          <label>Label
+            <input type="text" data-s-field="label" value="${escapeHtml(s.label || "")}" placeholder="Propose" />
+          </label>
+          <button type="button" class="ghost compact" data-step-del="${wi}:${si}">×</button>
+          <label style="grid-column:1/-1">Instructions
+            <input type="text" data-s-field="instructions" value="${escapeHtml(s.instructions || "")}" />
+          </label>
+        </div>`,
+        )
+        .join("");
+      return `<div class="workflow-card" data-workflow-idx="${wi}">
+        <h4>${escapeHtml(w.name || "Workflow")}</h4>
+        <label>Name<input type="text" data-w-field="name" value="${escapeHtml(w.name || "")}" /></label>
+        <label>Description<input type="text" data-w-field="description" value="${escapeHtml(w.description || "")}" /></label>
+        <div class="wf-steps">${steps || '<p class="muted">No steps</p>'}</div>
+        <div class="workflow-card-actions">
+          <button type="button" class="secondary compact" data-step-add="${wi}">Add step</button>
+          <button type="button" class="ghost compact" data-workflow-del="${wi}">Delete workflow</button>
+        </div>
+      </div>`;
+    })
+    .join("") || `<p class="muted">No workflows. Add one that chains personas.</p>`;
+
+  root.querySelectorAll("[data-w-field], [data-s-field]").forEach((el) => {
+    el.addEventListener("input", () => {
+      markDirty();
+      syncWorkflowsFromDom();
+      fillWorkflowSelect();
+    });
+    el.addEventListener("change", () => {
+      markDirty();
+      syncWorkflowsFromDom();
+      fillWorkflowSelect();
+    });
+  });
+  root.querySelectorAll("[data-workflow-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.getAttribute("data-workflow-del"));
+      appSettings.workflows.splice(i, 1);
+      markDirty();
+      renderWorkflowsList();
+      fillWorkflowSelect();
+    });
+  });
+  root.querySelectorAll("[data-step-add]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.getAttribute("data-step-add"));
+      const personas = appSettings.personas || [];
+      if (!appSettings.workflows[i].steps) appSettings.workflows[i].steps = [];
+      appSettings.workflows[i].steps.push({
+        id: newLocalId("s"),
+        personaId: personas[0]?.id || "",
+        job: "edit",
+        label: "Step",
+        instructions: "",
+      });
+      markDirty();
+      renderWorkflowsList();
+    });
+  });
+  root.querySelectorAll("[data-step-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [wi, si] = btn.getAttribute("data-step-del").split(":").map(Number);
+      appSettings.workflows[wi]?.steps?.splice(si, 1);
+      markDirty();
+      renderWorkflowsList();
+    });
+  });
+}
+
+function syncWorkflowsFromDom() {
+  if (!appSettings) return;
+  const cards = document.querySelectorAll(".workflow-card");
+  const next = [];
+  cards.forEach((card, wi) => {
+    const prev = appSettings.workflows[wi] || {};
+    const name =
+      card.querySelector(`[data-w-field="name"]`)?.value || "Workflow";
+    const description =
+      card.querySelector(`[data-w-field="description"]`)?.value || "";
+    const steps = [];
+    card.querySelectorAll(".wf-step-row").forEach((row, si) => {
+      const prevS = (prev.steps || [])[si] || {};
+      const g = (f) => row.querySelector(`[data-s-field="${f}"]`)?.value ?? "";
+      steps.push({
+        id: prevS.id || newLocalId("s"),
+        personaId: g("personaId"),
+        job: g("job") || "custom",
+        label: g("label"),
+        instructions: g("instructions"),
+      });
+    });
+    next.push({
+      id: prev.id || newLocalId("wf"),
+      name,
+      description,
+      steps,
+      createdAt: prev.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+  });
+  appSettings.workflows = next;
+}
+
+function collectWorkflowsFromForm() {
+  syncWorkflowsFromDom();
+  return appSettings?.workflows || [];
+}
+
+function fillWorkflowSelect() {
+  const sel = $("chat-workflow");
+  if (!sel) return;
+  const prev = sel.value;
+  const wfs = appSettings?.workflows || [];
+  sel.innerHTML =
+    `<option value="">Default pipeline</option>` +
+    wfs
+      .map(
+        (w) =>
+          `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`,
+      )
+      .join("");
+  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  else if (appSettings?.pipeline?.defaultWorkflowId) {
+    sel.value = appSettings.pipeline.defaultWorkflowId;
+  }
 }
 
 function normalizeMode(m) {
@@ -1399,6 +1665,9 @@ async function saveSettings() {
     $("settings-status").textContent = "Saved";
     renderAgentCards();
     fillPipelineSelects();
+    renderPersonasList();
+    renderWorkflowsList();
+    fillWorkflowSelect();
   } catch (e) {
     $("settings-status").textContent = String(e.message || e);
   }
@@ -1807,7 +2076,6 @@ async function sendPrompt(extra = {}) {
         maxRounds: appSettings?.pipeline?.maxRounds,
         autoApply: appSettings?.pipeline?.autoApplyDefault,
         autoApprovePermissions: !!appSettings?.pipeline?.autoApprovePermissions,
-        mode: chatMode,
         ticketId: extra.ticketId,
         clarifyFirst: !!(
           $("opt-clarify")?.checked ?? appSettings?.pipeline?.clarifyFirst
@@ -1816,6 +2084,10 @@ async function sendPrompt(extra = {}) {
           $("opt-plan-review")?.checked ??
           appSettings?.pipeline?.reviewPlanWithSecondAgent
         ),
+        workflowId: $("chat-workflow")?.value || undefined,
+        mode: $("chat-workflow")?.value
+          ? "workflow"
+          : extra.mode || chatMode,
       }),
     });
 
@@ -2555,6 +2827,51 @@ $("btn-branch-rebase")?.addEventListener("click", () => {
   const fromBranch = $("branch-sync-from")?.value?.trim() || "main";
   if (!folder) return;
   gitAction("/api/git/sync", { folder, fromBranch, strategy: "rebase" });
+});
+
+$("btn-persona-add")?.addEventListener("click", () => {
+  if (!appSettings) return;
+  if (!appSettings.personas) appSettings.personas = [];
+  const agents = appSettings.agents.filter((a) => a.enabled);
+  appSettings.personas.push({
+    id: newLocalId("persona"),
+    name: "New persona",
+    agentId: agents[0]?.id || "grok",
+    systemPrompt: "You are a helpful specialist. Follow the step job carefully.",
+    access: "read-write",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  markDirty();
+  renderPersonasList();
+  renderWorkflowsList();
+});
+
+$("btn-workflow-add")?.addEventListener("click", () => {
+  if (!appSettings) return;
+  if (!appSettings.workflows) appSettings.workflows = [];
+  const p0 = appSettings.personas?.[0]?.id || "";
+  appSettings.workflows.push({
+    id: newLocalId("wf"),
+    name: "New workflow",
+    description: "",
+    steps: p0
+      ? [
+          {
+            id: newLocalId("s"),
+            personaId: p0,
+            job: "edit",
+            label: "Edit",
+            instructions: "",
+          },
+        ]
+      : [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  markDirty();
+  renderWorkflowsList();
+  fillWorkflowSelect();
 });
 
 // Boot
