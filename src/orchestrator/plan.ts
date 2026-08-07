@@ -233,22 +233,33 @@ After the JSON, you may add a short human summary.`;
 }
 
 export function planReviewPrompt(planText: string, user: string): string {
-  return `You are reviewing a PLAN only (read-only). Do NOT edit files.
+  return `You are reviewing a PLAN produced by a previous agent (read-only — do not edit project files).
 
 User request:
 ${user}
 
-Plan draft:
+STRUCTURED PLAN (authoritative — improve it, do not ignore it):
 ${planText}
 
-Critique structure, risks, ticket split, missing acceptance criteria, and dependencies.
-Respond with JSON:
+Your job:
+1) Critique structure, risks, ticket split, missing acceptance criteria, dependencies.
+2) If tickets should change, return an UPDATED full ticket list (not only comments).
+
+Respond with JSON (fenced block preferred):
 {
   "status": "aligned" | "needs_attention",
   "summary": "short verdict",
   "findings": [{ "severity": "high"|"medium"|"low", "message": "..." }],
+  "goals": ["...optional updated goals..."],
+  "risks": ["...optional updated risks..."],
+  "tickets": [
+    { "id": "t1", "title": "...", "description": "...", "status": "queued", "depends_on": [], "yields": "..." }
+  ],
   "suggested_ticket_fixes": ["..."]
-}`;
+}
+
+If status is "aligned" and tickets need no change, you may omit "tickets" or repeat them unchanged.
+If you change scope, ALWAYS include the full updated "tickets" array.`;
 }
 
 export function clarifyPrompt(user: string, mode: string): string {

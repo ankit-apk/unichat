@@ -2381,8 +2381,15 @@ async function consumeRunStream(res, root) {
         if (ev.kind === "plan_ready" && ev.payload?.plan) {
           renderTicketBoard(ev.payload.plan);
         }
+        if (ev.kind === "plan_review_done" && ev.payload?.plan) {
+          renderTicketBoard(ev.payload.plan);
+        }
         if (ev.kind === "ticket_progress" && ev.payload?.plan) {
           renderTicketBoard(ev.payload.plan);
+        }
+        if (ev.kind === "workflow_step" || ev.kind === "agent_session") {
+          // Surface handoff / session reuse in process + activity
+          if (ev.summary) $("activity-label").textContent = ev.summary;
         }
         const stageInfo = stageFromEvent(ev);
         if (stageInfo) {

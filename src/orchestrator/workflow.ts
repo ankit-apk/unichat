@@ -2,12 +2,18 @@
  * Custom multi-persona workflow runner.
  * Reuses isolation, patch bundles, plan parse, and journaled apply gates.
  * Persona system prompts are prompt-layer only.
+ *
+ * Session policy:
+ * - Same CLI + role as previous step → reuse ACP session (conversation continues).
+ * - Different CLI or role → new session, with full structured handoff of prior outputs.
+ * Never forceNew on every step (that broke step2 talking to step1).
  */
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { v4 as uuid } from "uuid";
 import type {
   BaselineMode,
+  ConversationPlan,
   RunRecord,
   TimelineEvent,
   WorkflowStep,
@@ -57,8 +63,136 @@ export interface WorkflowRunOptions {
   onEvent?: (ev: TimelineEvent) => void;
 }
 
+interface StepOutput {
+  stepIndex: number;
+  stepId: string;
+  personaName: string;
+  agentId: string;
+  job: string;
+  label: string;
+  text: string;
+  sessionReused: boolean;
+}
+
 function truncate(s: string, n: number): string {
   return s.length <= n ? s : s.slice(0, n - 1) + "…";
+}
+
+function planSnapshot(plan: ConversationPlan | null): string {
+  if (!plan) return "(no plan yet)";
+  return JSON.stringify(
+    {
+      goals: plan.goals,
+      risks: plan.risks,
+      steps: plan.steps,
+      openQuestions: plan.openQuestions,
+      tickets: plan.tickets.map((t) => ({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+        status: t.status,
+        depends_on: t.dependsOn ?? [],
+        yields: t.yields,
+      })),
+      reviewNotes: plan.reviewNotes,
+    },
+    null,
+    2,
+  );
+}
+
+/** True only when review JSON explicitly includes a `tickets` key (not markdown heuristics). */
+export function extractExplicitTicketsJson(
+  text: string,
+): unknown[] | null {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = [fence?.[1], text].filter(Boolean) as string[];
+  for (const c of candidates) {
+    const start = c.indexOf("{");
+    const end = c.lastIndexOf("}");
+    if (start < 0 || end <= start) continue;
+    try {
+      const obj = JSON.parse(c.slice(start, end + 1)) as Record<
+        string,
+        unknown
+      >;
+      if (Array.isArray(obj.tickets)) return obj.tickets as unknown[];
+      // Also accept full plan-shaped objects with tickets only
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
+/**
+ * Merge plan-creator output with plan-reviewer output.
+ * Replace tickets only when reviewer JSON explicitly includes `tickets`.
+ */
+export function mergePlanAfterReview(
+  existing: ConversationPlan | null,
+  reviewText: string,
+  reviewedTreeId: string,
+): ConversationPlan {
+  const now = new Date().toISOString();
+  const parsedReview = parseReviewFromText(reviewText, reviewedTreeId);
+  const reparsed = parsePlanFromText(reviewText);
+  const explicitTickets = extractExplicitTicketsJson(reviewText);
+  const base =
+    existing ??
+    ({
+      goals: [],
+      risks: [],
+      steps: [],
+      openQuestions: [],
+      tickets: [],
+      rawText: reviewText,
+      createdAt: now,
+      updatedAt: now,
+    } satisfies ConversationPlan);
+
+  let tickets = base.tickets;
+  if (explicitTickets != null) {
+    // Re-parse with plan parser so shapes normalize; fall back to existing if empty
+    const fromReview = reparsed.tickets?.length
+      ? reparsed.tickets
+      : base.tickets;
+    const prevById = new Map(base.tickets.map((t) => [t.id, t]));
+    tickets = fromReview.map((t) => {
+      const prev = prevById.get(t.id);
+      return {
+        ...t,
+        status:
+          prev && (prev.status === "done" || prev.status === "in_progress")
+            ? prev.status
+            : t.status,
+        runId: prev?.runId,
+        activity: prev?.activity,
+      };
+    });
+  }
+
+  // goals/risks only overwrite when review JSON looks like a full plan (has tickets key)
+  const overwriteMeta = explicitTickets != null;
+
+  return {
+    ...base,
+    goals:
+      overwriteMeta && reparsed.goals?.length ? reparsed.goals : base.goals,
+    risks:
+      overwriteMeta && reparsed.risks?.length ? reparsed.risks : base.risks,
+    steps:
+      overwriteMeta && reparsed.steps?.length ? reparsed.steps : base.steps,
+    openQuestions:
+      overwriteMeta && reparsed.openQuestions?.length
+        ? reparsed.openQuestions
+        : base.openQuestions,
+    tickets,
+    reviewNotes: parsedReview.summary || reviewText.slice(0, 2000),
+    reviewFindings: parsedReview.findings,
+    rawText: `${base.rawText || ""}\n\n--- PLAN REVIEW ---\n${reviewText}`.trim(),
+    updatedAt: now,
+  };
 }
 
 export async function executeWorkflowRun(
@@ -82,7 +216,8 @@ export async function executeWorkflowRun(
     baselineMode: opts.baselineMode ?? settings.pipeline.defaultBaselineMode,
     destinationRoot: path.resolve(opts.destinationRoot),
     prompt: opts.prompt,
-    testCommand: opts.testCommand || settings.pipeline.defaultTestCommand || undefined,
+    testCommand:
+      opts.testCommand || settings.pipeline.defaultTestCommand || undefined,
     maxRounds: opts.maxRounds ?? settings.pipeline.maxRounds ?? 5,
     currentRound: 0,
     autoApply: opts.autoApply ?? settings.pipeline.autoApplyDefault ?? false,
@@ -120,6 +255,9 @@ export async function executeWorkflowRun(
   let lastText = "";
   let lastReviewSummary = "";
   let changeCount = 0;
+  const stepOutputs: StepOutput[] = [];
+  /** Same CLI+role as previous step → reuse session so agents "talk" in-thread. */
+  let lastSessionKey: string | null = null;
 
   try {
     emit(
@@ -196,6 +334,13 @@ export async function executeWorkflowRun(
         );
       }
       const { agent } = personaToAgentConfig(settings, persona, role, cliId);
+      const sessionRole = role === "primary" ? "editor" : "reviewer";
+      const sessionKey = `${cliId}::${sessionRole}`;
+      // Reuse ACP session when same CLI + role as previous step so step N
+      // continues the conversation (shared history). New session when CLI/role
+      // changes — full structured handoff is still injected into the prompt.
+      const forceNew = lastSessionKey !== sessionKey;
+
       run.currentRound = i + 1;
       run.state =
         step.job === "edit" || step.job === "implement" || step.job === "custom"
@@ -205,10 +350,14 @@ export async function executeWorkflowRun(
             : "editing";
       opts.store.updateRun(run);
 
+      const planNow =
+        opts.store.getConversation(opts.conversationId)?.plan ?? null;
+
       emit(
         "workflow_step",
         "orchestrator",
-        `Step ${i + 1}/${workflow.steps.length}: ${persona.name} · ${cliId} · ${step.label || step.job}`,
+        `Step ${i + 1}/${workflow.steps.length}: ${persona.name} · ${cliId} · ${step.label || step.job}` +
+          (forceNew ? " (new session)" : " (continuing session)"),
         {
           chatVisible: true,
           stepIndex: i,
@@ -219,6 +368,8 @@ export async function executeWorkflowRun(
             agentId: cliId,
           },
           agentId: cliId,
+          sessionReused: !forceNew,
+          handoffFrom: i > 0 ? stepOutputs[i - 1] : null,
         },
       );
 
@@ -226,69 +377,132 @@ export async function executeWorkflowRun(
         lastText,
         lastReviewSummary,
         changeCount,
-        plan: opts.store.getConversation(opts.conversationId)?.plan ?? null,
+        plan: planNow,
         baselineId: iso.baseline.baselineId,
+        stepOutputs,
+        stepIndex: i,
+        sessionContinuing: !forceNew,
       });
       const prompt = wrapWithPersona(persona, step, body);
 
       const bind = await pool.getOrCreate({
         conversationId: opts.conversationId,
-        role: role === "primary" ? "editor" : "reviewer",
+        role: sessionRole,
         agent,
         cwd: iso.isolationPath,
         autoApprovePermissions: autoApprove,
         runId: run.id,
-        forceNew: true,
+        forceNew,
         dataRoot: opts.dataRoot,
         sandboxMode: role === "primary" ? "editor" : "reviewer",
       });
       attachClient(run.id, bind.client);
+      lastSessionKey = sessionKey;
+
+      emit(
+        "agent_session",
+        "system",
+        `${persona.name} session ${bind.sessionId}${bind.reused ? " (reused — continues prior step)" : " (new)"}`,
+        {
+          chatVisible: true,
+          reused: bind.reused,
+          sessionId: bind.sessionId,
+          agentId: cliId,
+          stepIndex: i,
+        },
+      );
 
       const result = await bind.client.prompt(prompt);
       lastText = result.text;
 
+      stepOutputs.push({
+        stepIndex: i,
+        stepId: step.id,
+        personaName: persona.name,
+        agentId: cliId,
+        job: step.job,
+        label: step.label || step.job,
+        text: result.text,
+        sessionReused: bind.reused,
+      });
+
       emit(
         "workflow_step_done",
         agent.id === "codex" ? "codex" : "grok",
-        truncate(result.text, 400),
+        `${persona.name}: ${truncate(result.text, 400)}`,
         {
           chatVisible: true,
           fullText: result.text,
           stepIndex: i,
           personaName: persona.name,
           job: step.job,
+          agentId: cliId,
+          sessionReused: bind.reused,
         },
       );
 
-      // Side effects by job
+      // Side effects by job — plan handoff is critical
       if (step.job === "plan") {
         const plan = parsePlanFromText(result.text);
         opts.store.updateConversationMeta(opts.conversationId, { plan });
-        emit("plan_ready", "system", `Plan ready · ${plan.tickets.length} ticket(s)`, {
-          chatVisible: true,
-          plan,
-        });
+        emit(
+          "plan_ready",
+          "system",
+          `Plan ready · ${plan.tickets.length} ticket(s) (from ${persona.name})`,
+          { chatVisible: true, plan, stepIndex: i },
+        );
       } else if (step.job === "review_plan") {
-        const plan = opts.store.getConversation(opts.conversationId)?.plan;
-        if (plan) {
-          const parsed = parseReviewFromText(result.text, iso.baseline.baselineId);
-          const next = {
-            ...plan,
-            reviewNotes: parsed.summary || result.text.slice(0, 2000),
-            reviewFindings: parsed.findings,
-            updatedAt: new Date().toISOString(),
-          };
-          opts.store.updateConversationMeta(opts.conversationId, { plan: next });
-          emit("plan_review_done", "system", `Plan review: ${parsed.status}`, {
+        const existing =
+          opts.store.getConversation(opts.conversationId)?.plan ?? null;
+        const next = mergePlanAfterReview(
+          existing,
+          result.text,
+          iso.baseline.baselineId,
+        );
+        opts.store.updateConversationMeta(opts.conversationId, { plan: next });
+        lastReviewSummary = [
+          next.reviewNotes || "",
+          ...(next.reviewFindings || []).map(
+            (f) => `[${f.severity}] ${f.message}`,
+          ),
+        ].join("\n");
+        emit(
+          "plan_review_done",
+          agent.id === "codex" ? "codex" : "grok",
+          `Plan review by ${persona.name}: ${truncate(next.reviewNotes || "", 200)}`,
+          {
             chatVisible: true,
-            review: parsed,
-          });
-        }
+            plan: next,
+            stepIndex: i,
+          },
+        );
+        // Re-emit plan_ready so UI ticket board refreshes with merged tickets
+        emit(
+          "plan_ready",
+          "system",
+          `Tickets updated after review · ${next.tickets.length} ticket(s)`,
+          { chatVisible: true, plan: next, stepIndex: i, afterReview: true },
+        );
       } else if (
         step.job === "edit" ||
         step.job === "implement" ||
         step.job === "custom"
       ) {
+        // custom may also produce a plan JSON — try soft-parse
+        if (step.job === "custom") {
+          const maybe = parsePlanFromText(result.text);
+          if (maybe.tickets?.length) {
+            opts.store.updateConversationMeta(opts.conversationId, {
+              plan: maybe,
+            });
+            emit(
+              "plan_ready",
+              "system",
+              `Plan extracted · ${maybe.tickets.length} ticket(s)`,
+              { chatVisible: true, plan: maybe, stepIndex: i },
+            );
+          }
+        }
         const policy = loadPolicy(iso.isolationPath);
         const bundle = await buildPatchBundle({
           baseline: iso.baseline,
@@ -303,26 +517,25 @@ export async function executeWorkflowRun(
         run.resultTreeId = bundle.resultTreeId;
         changeCount = bundle.entries.length;
         opts.store.updateRun(run);
-        emit(
-          "patch_bundle",
-          "system",
-          summarizeBundle(bundle),
-          { changeCount, chatVisible: false },
-        );
+        emit("patch_bundle", "system", summarizeBundle(bundle), {
+          changeCount,
+          chatVisible: false,
+        });
       } else if (step.job === "review") {
         const policy = loadPolicy(iso.isolationPath);
         const after = await scanInventory(iso.isolationPath, policy);
-        const treeId = after.baselineId; // not ideal; use resultTreeId if set
-        const frozen = run.resultTreeId || treeId;
+        const frozen = run.resultTreeId || after.baselineId;
         const review = parseReviewFromText(result.text, frozen);
         lastReviewSummary = [
           review.summary,
           ...review.findings.map((f) => `[${f.severity}] ${f.message}`),
         ].join("\n");
-        emit("review_done", agent.id === "codex" ? "codex" : "grok", `${review.status}: ${truncate(review.summary, 200)}`, {
-          chatVisible: true,
-          review,
-        });
+        emit(
+          "review_done",
+          agent.id === "codex" ? "codex" : "grok",
+          `${review.status}: ${truncate(review.summary, 200)}`,
+          { chatVisible: true, review, stepIndex: i },
+        );
         if (run.patchBundlePath && changeCount > 0) {
           const gates = evaluateGates({
             review,
@@ -333,10 +546,12 @@ export async function executeWorkflowRun(
             reviewedTreeId: review.reviewedTreeId || frozen,
             finalVerify: false,
           });
-          emit("gates", "orchestrator", gates.ok ? "Gates ok" : "Gates need attention", {
-            gates: gates.gates,
-            chatVisible: false,
-          });
+          emit(
+            "gates",
+            "orchestrator",
+            gates.ok ? "Gates ok" : "Gates need attention",
+            { gates: gates.gates, chatVisible: false },
+          );
         }
       }
 
@@ -363,7 +578,7 @@ export async function executeWorkflowRun(
         emit(
           "awaiting_more_cycles",
           "system",
-          `Workflow paused after “${step.label || step.job}”. Send another message or continue to proceed (re-run workflow for full resume in v1).`,
+          `Workflow paused after “${step.label || step.job}”.`,
           { chatVisible: true, stepIndex: i },
         );
         return run;
@@ -385,17 +600,12 @@ export async function executeWorkflowRun(
           outcome: "changes_ready",
         },
       );
-      emit(
-        "final_reply",
-        "system",
-        truncate(lastText, 400),
-        {
-          fullText: lastText,
-          chatVisible: true,
-          outcome: "changes_ready",
-          changeCount,
-        },
-      );
+      emit("final_reply", "system", truncate(lastText, 400), {
+        fullText: lastText,
+        chatVisible: true,
+        outcome: "changes_ready",
+        changeCount,
+      });
 
       if (run.autoApply) {
         run.state = "applying";
@@ -431,7 +641,9 @@ export async function executeWorkflowRun(
           run.outcome = run.state === "failed" ? "failed" : "quarantined";
           run.error = result.message;
           opts.store.updateRun(run);
-          emit("apply_conflict", "system", result.message, { chatVisible: true });
+          emit("apply_conflict", "system", result.message, {
+            chatVisible: true,
+          });
         }
       }
       return run;
@@ -440,14 +652,22 @@ export async function executeWorkflowRun(
     run.state = "completed";
     run.outcome = "answered";
     opts.store.updateRun(run);
+    const finalPlan =
+      opts.store.getConversation(opts.conversationId)?.plan ?? null;
     emit("final_reply", "system", truncate(lastText, 400), {
       fullText: lastText,
       chatVisible: true,
       outcome: "answered",
+      plan: finalPlan,
     });
-    emit("completed", "system", "Workflow completed (no file changes to apply)", {
-      chatVisible: true,
-    });
+    emit(
+      "completed",
+      "system",
+      finalPlan?.tickets?.length
+        ? `Workflow completed · ${finalPlan.tickets.length} ticket(s) on the board`
+        : "Workflow completed (no file changes to apply)",
+      { chatVisible: true, plan: finalPlan },
+    );
     return run;
   } catch (e) {
     run.state = "failed";
@@ -468,54 +688,97 @@ function buildStepBody(
     lastText: string;
     lastReviewSummary: string;
     changeCount: number;
-    plan: import("../types.js").ConversationPlan | null;
+    plan: ConversationPlan | null;
     baselineId: string;
+    stepOutputs: StepOutput[];
+    stepIndex: number;
+    sessionContinuing: boolean;
   },
 ): string {
-  const prior =
-    ctx.lastText.trim().length > 0
-      ? `\nPrior step output (truncated):\n${ctx.lastText.slice(0, 4000)}\n`
+  const history =
+    ctx.stepOutputs.length > 0
+      ? ctx.stepOutputs
+          .map(
+            (o) =>
+              `### Step ${o.stepIndex + 1}: ${o.personaName} (${o.agentId}) — ${o.label} [${o.job}]` +
+              (o.sessionReused ? " [continued session]" : " [new session]") +
+              `\n${o.text.slice(0, 6000)}`,
+          )
+          .join("\n\n")
       : "";
+
+  const handoffHeader = ctx.sessionContinuing
+    ? `You are CONTINUING the same agent session as the previous step. Prior messages in this session are already in context; still honor the structured handoff below.\n\n`
+    : ctx.stepOutputs.length > 0
+      ? `You are a NEW session (different CLI/role or first step). You do NOT share chat history with prior steps — use the structured handoff only.\n\n`
+      : "";
+
+  const priorBlock =
+    history.length > 0
+      ? `\n## Handoff from prior workflow steps\n${history}\n`
+      : "";
+
+  const planBlock =
+    ctx.plan != null
+      ? `\n## Current structured plan (tickets)\n\`\`\`json\n${planSnapshot(ctx.plan)}\n\`\`\`\n`
+      : "";
+
   const review =
     ctx.lastReviewSummary.trim().length > 0
-      ? `\nLast review findings:\n${ctx.lastReviewSummary.slice(0, 2000)}\n`
+      ? `\n## Last review findings\n${ctx.lastReviewSummary.slice(0, 3000)}\n`
       : "";
 
   switch (step.job) {
     case "ask":
-      return `Answer the user (read-only). Do not edit files.\nBaseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${prior}`;
+      return (
+        handoffHeader +
+        `Answer the user (read-only). Do not edit files.\nBaseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${priorBlock}${planBlock}`
+      );
     case "plan":
       return (
+        handoffHeader +
         planPrompt(userPrompt) +
-        prior +
+        priorBlock +
         review +
-        `\nAlso consider any prior review when splitting tickets.`
+        `\nIf prior steps already drafted tickets, refine them rather than ignoring them.`
       );
     case "review_plan": {
-      const raw = ctx.plan?.rawText || ctx.lastText || "(no plan yet)";
-      return planReviewPrompt(raw, userPrompt);
+      const structured = planSnapshot(ctx.plan);
+      const fallback = ctx.lastText || "(no plan text)";
+      return (
+        handoffHeader +
+        planReviewPrompt(
+          structured !== "(no plan yet)"
+            ? structured
+            : fallback.slice(0, 12000),
+          userPrompt,
+        ) +
+        priorBlock +
+        `\nIMPORTANT: You are reviewing the plan from the previous step. Address that plan explicitly. If you revise tickets, return the full updated tickets array in JSON.`
+      );
     }
     case "edit":
     case "custom":
       return (
+        handoffHeader +
         `You may edit files under the isolation workspace cwd only.\n` +
-        `Baseline id: ${ctx.baselineId}\n\nUser request:\n${userPrompt}${prior}${review}`
+        `Baseline id: ${ctx.baselineId}\n\nUser request:\n${userPrompt}${priorBlock}${planBlock}${review}`
       );
     case "implement":
       return (
+        handoffHeader +
         `Implement the next queued ticket from the plan if present; otherwise implement the user request.\n` +
-        `Isolation only. Baseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${prior}`
+        `Isolation only. Baseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${priorBlock}${planBlock}`
       );
     case "review":
       return (
+        handoffHeader +
         `Review the CONCRETE isolation workspace and any recent changes (read-only).\n` +
         `Change count (patch entries so far): ${ctx.changeCount}\n` +
         `Respond with JSON status (aligned|needs_attention|blocked), summary, findings.\n` +
-        `User intent:\n${userPrompt}${prior}`
+        `User intent:\n${userPrompt}${priorBlock}${planBlock}`
       );
     default:
-      return `User:\n${userPrompt}${prior}`;
+      return handoffHeader + `User:\n${userPrompt}${priorBlock}${planBlock}`;
   }
 }
-
-
