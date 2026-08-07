@@ -35,33 +35,36 @@
       </div>
 
       <div id="sidebar-chat" class="sidebar-panel">
-        <details class="project-switcher open-by-default" open>
+        <!-- Collapsed by default so session list is never covered -->
+        <details class="project-switcher" id="project-switcher">
           <summary class="project-summary">
             <span class="project-badge" aria-hidden="true">S</span>
             <span class="project-summary-copy">
               <strong id="sidebar-project-name">Choose a project</strong>
-              <span id="sidebar-project-state">Workspace protected</span>
+              <span id="sidebar-project-state">Click to set folder</span>
             </span>
             <span class="project-chevron" aria-hidden="true">▾</span>
           </summary>
-          <div class="project-popover">
-            <label>Project folder
+          <div class="project-panel">
+            <label class="project-folder-label">Project folder
               <input id="chat-folder" type="text" placeholder="/absolute/path/to/repo" autocomplete="off" spellcheck="false" />
             </label>
-            <button type="button" class="secondary compact" id="btn-use-folder">Use for new conversations</button>
+            <button type="button" class="secondary compact" id="btn-use-folder">Use this project</button>
             <span id="project-bar-hint" class="muted project-bar-hint"></span>
           </div>
         </details>
 
-        <div class="rail-section-head">
-          <span>Sessions</span>
-          <button id="btn-new" class="icon-button" type="button" title="New conversation" aria-label="New conversation">＋</button>
+        <div class="sessions-block">
+          <div class="rail-section-head">
+            <span>Chats</span>
+            <button id="btn-new" class="icon-button" type="button" title="New chat" aria-label="New chat">＋</button>
+          </div>
+          <label class="conversation-search">
+            <span aria-hidden="true">⌕</span>
+            <input id="conversation-search" type="search" placeholder="Search chats" autocomplete="off" />
+          </label>
+          <ul id="conv-list" class="session-list"></ul>
         </div>
-        <label class="conversation-search">
-          <span aria-hidden="true">⌕</span>
-          <input id="conversation-search" type="search" placeholder="Search sessions" autocomplete="off" />
-        </label>
-        <ul id="conv-list" class="session-list"></ul>
       </div>
 
       <div id="sidebar-settings" class="sidebar-panel" hidden>
@@ -125,8 +128,8 @@
           <button type="button" class="session-tab" data-tab-mode="plan" role="tab" title="Prose + tickets (draft)">
             <span class="tab-dot tab-dot-plan"></span> Plan
           </button>
-          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Refine the ticket board (agent)">
-            <span class="tab-dot tab-dot-tickets"></span> Board edit
+          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Ask an agent to refine tickets">
+            <span class="tab-dot tab-dot-tickets"></span> Tickets
           </button>
           <button type="button" class="session-tab" data-tab-mode="execute" role="tab" title="Implement one ticket in isolation">
             <span class="tab-dot tab-dot-change"></span> Execute
@@ -137,15 +140,15 @@
         </div>
         <div class="header-meta-actions">
           <span id="conversation-state" class="conversation-state" hidden></span>
-          <button id="btn-tickets" class="pill-btn tickets-btn" type="button" hidden>
-            Board <span id="tickets-badge" class="tickets-badge" hidden>0</span>
+          <button id="btn-tickets" class="pill-btn tickets-btn" type="button" hidden title="Open ticket board">
+            Tickets <span id="tickets-badge" class="tickets-badge" hidden>0</span>
           </button>
-          <button type="button" class="pill-btn" id="btn-right-toggle" title="Toggle files panel">Files</button>
+          <button type="button" class="icon-button" id="btn-right-toggle" title="Toggle inspector" aria-label="Toggle inspector">▣</button>
           <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">↻</button>
           <details class="conversation-menu">
-            <summary class="icon-button" aria-label="Conversation details" title="Details">•••</summary>
+            <summary class="icon-button" aria-label="Run configuration" title="Agents &amp; config">•••</summary>
             <div class="conversation-popover">
-              <strong>Run configuration</strong>
+              <strong>Agents for this run</strong>
               <div id="agent-context" class="agent-context" aria-live="polite"></div>
             </div>
           </details>
@@ -162,7 +165,7 @@
             <ol id="live-stage-steps" class="live-stage-steps"></ol>
           </div>
         </div>
-        <button type="button" class="pill-btn ghost-pill" id="btn-explain-codebase" title="Ask about this codebase">explain this codebase</button>
+        <button type="button" class="pill-btn ghost-pill" id="btn-explain-codebase" title="Ask about this codebase" hidden>Explain codebase</button>
       </div>
 
       <div class="chat-main-split">
@@ -202,10 +205,9 @@
               <div id="process-log" class="process-log" hidden></div>
             </div>
             <div class="composer-shell">
-              <textarea id="prompt" rows="2" placeholder="type a message…"></textarea>
+              <textarea id="prompt" rows="2" placeholder="Message UniChat…"></textarea>
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
-                  <!-- Mode is set via top tabs; keep select for sync/a11y but visually secondary -->
                   <label class="mode-label mode-label-hidden" aria-hidden="true">
                     <select id="chat-mode" title="Mode" tabindex="-1">
                       <option value="auto">Auto</option>
@@ -215,23 +217,30 @@
                       <option value="execute">Execute</option>
                     </select>
                   </label>
-                  <label class="mode-label" title="Optional custom multi-agent recipe">
-                    <select id="chat-workflow">
-                      <option value="">Stock pipeline</option>
-                    </select>
-                  </label>
-                  <label class="check-row compact-check" title="Ask clarifying questions first">
-                    <input id="opt-clarify" type="checkbox" />
-                    <span>Clarify</span>
-                  </label>
-                  <label class="check-row compact-check" title="Second agent reviews the plan">
-                    <input id="opt-plan-review" type="checkbox" checked />
-                    <span>Plan review</span>
-                  </label>
-                  <label class="check-row compact-check" title="Second agent reviews Ask answers">
-                    <input id="opt-ask-review" type="checkbox" />
-                    <span>Answer review</span>
-                  </label>
+                  <span id="composer-mode-chip" class="composer-mode-chip" title="Active mode">Auto</span>
+                  <details class="composer-more" id="composer-more">
+                    <summary class="composer-more-summary">Options</summary>
+                    <div class="composer-more-panel">
+                      <label class="mode-label" title="Optional custom multi-agent recipe">
+                        <span class="composer-opt-label">Workflow</span>
+                        <select id="chat-workflow">
+                          <option value="">Default (recommended)</option>
+                        </select>
+                      </label>
+                      <label class="check-row compact-check" title="Ask clarifying questions first">
+                        <input id="opt-clarify" type="checkbox" />
+                        <span>Clarify first</span>
+                      </label>
+                      <label class="check-row compact-check" id="opt-plan-review-wrap" title="Second agent reviews the plan" hidden>
+                        <input id="opt-plan-review" type="checkbox" checked />
+                        <span>Second agent reviews plan</span>
+                      </label>
+                      <label class="check-row compact-check" id="opt-ask-review-wrap" title="Second agent reviews Ask answers" hidden>
+                        <input id="opt-ask-review" type="checkbox" />
+                        <span>Second agent reviews answer</span>
+                      </label>
+                    </div>
+                  </details>
                 </div>
                 <div class="composer-toolbar-right">
                   <span id="status" class="status-pill"></span>
@@ -242,7 +251,7 @@
                 </div>
               </div>
             </div>
-            <p class="isolation-note">Ask → Plan → Approve → Execute · nothing lands until Apply</p>
+            <p class="isolation-note" id="isolation-note">Edits stay isolated until you Apply</p>
           </footer>
         </div>
       </div>
@@ -255,30 +264,32 @@
       </div>
     </main>
 
-    <!-- RIGHT: files / changes (Super inspector) -->
-    <aside class="right-rail" id="right-rail">
+    <!-- RIGHT: inspector (collapsed by default until useful) -->
+    <aside class="right-rail collapsed" id="right-rail">
       <div class="right-tabs" role="tablist">
         <button type="button" class="right-tab active" data-right-tab="files">Files</button>
         <button type="button" class="right-tab" data-right-tab="changes">Changes <span id="right-changes-count">0</span></button>
-        <button type="button" class="right-tab" data-right-tab="checks">Checks</button>
+        <button type="button" class="right-tab" data-right-tab="checks">Status</button>
       </div>
       <div class="right-pane" id="right-pane-files">
-        <div class="right-pane-head">Project tree</div>
-        <div id="file-tree" class="file-tree muted">Open a project to list files</div>
+        <div class="right-pane-head">Project</div>
+        <div id="file-tree" class="file-tree muted">
+          <p class="empty-hint">Project path is in the left sidebar. Open <strong>Changes</strong> after Execute to review the patch.</p>
+        </div>
       </div>
       <div class="right-pane" id="right-pane-changes" hidden>
         <div class="right-pane-head">Pending changes</div>
         <div id="changes-list" class="changes-list">
-          <p class="muted empty-hint">No patch yet — run Change or a workflow</p>
+          <p class="muted empty-hint">No patch yet — run Execute on a ticket</p>
         </div>
         <div class="right-pane-actions">
           <button type="button" class="secondary compact" id="btn-open-diff-right" disabled>Open diff</button>
         </div>
       </div>
       <div class="right-pane" id="right-pane-checks" hidden>
-        <div class="right-pane-head">Pipeline checks</div>
+        <div class="right-pane-head">Run status</div>
         <ul id="checks-list" class="checks-list">
-          <li class="muted">Gates and stage status appear during a run</li>
+          <li class="muted">Status appears while a run is active</li>
         </ul>
       </div>
     </aside>

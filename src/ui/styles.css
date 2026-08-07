@@ -52,8 +52,8 @@ html[data-theme="dark"] {
   --font: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --left-w: 240px;
-  --right-w: 260px;
+  --left-w: 268px;
+  --right-w: 280px;
   --radius: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
@@ -315,9 +315,10 @@ body.right-collapsed .right-rail,
 .sidebar-panel {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.5rem;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 .sidebar-panel[hidden] {
   display: none !important;
@@ -332,10 +333,14 @@ body.right-collapsed .right-rail,
   font-weight: 600;
 }
 
-/* Project switcher card */
+/* Project switcher — in-flow expand (never overlays session list) */
 .project-switcher {
   position: relative;
   flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
 }
 .project-switcher > summary,
 .project-summary {
@@ -343,12 +348,12 @@ body.right-collapsed .right-rail,
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
   list-style: none;
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.12s;
 }
 .project-switcher > summary::-webkit-details-marker,
 .project-summary::-webkit-details-marker {
@@ -357,7 +362,9 @@ body.right-collapsed .right-rail,
 .project-switcher > summary:hover,
 .project-summary:hover {
   background: var(--panel-hover);
-  border-color: var(--border-strong);
+}
+.project-switcher[open] > summary {
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .project-badge,
@@ -400,38 +407,63 @@ body.right-collapsed .right-rail,
   color: var(--muted);
   font-size: 0.65rem;
   flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.project-switcher[open] .project-chevron {
+  transform: rotate(180deg);
 }
 
-.project-popover {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 0.35rem);
-  z-index: 40;
-  padding: 0.65rem;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--panel);
-  box-shadow: var(--shadow);
+/* In-flow project editor (no absolute overlay) */
+.project-panel {
+  position: static;
+  left: auto;
+  right: auto;
+  top: auto;
+  z-index: auto;
+  padding: 0.55rem 0.6rem 0.65rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-soft);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.4rem;
 }
-.project-popover label {
+.project-folder-label {
   font-size: 0.68rem;
+  color: var(--muted-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
-.project-popover input {
+.project-panel input,
+#chat-folder {
   width: 100%;
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: 0.65rem;
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: plaintext;
+  text-overflow: ellipsis;
 }
-.project-popover button {
+.project-panel button {
   width: 100%;
 }
 .project-bar-hint {
   display: block;
-  font-size: 0.65rem;
+  font-size: 0.62rem;
   max-width: none;
+  line-height: 1.35;
+}
+
+/* Sessions block fills remaining left rail height */
+.sessions-block {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 8rem;
+  overflow: hidden;
+  gap: 0.35rem;
 }
 
 /* Sessions section */
@@ -439,7 +471,7 @@ body.right-collapsed .right-rail,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.35rem 0.35rem 0.1rem;
+  padding: 0.2rem 0.35rem 0;
   font-size: 0.65rem;
   font-weight: 650;
   text-transform: uppercase;
@@ -478,15 +510,17 @@ body.right-collapsed .right-rail,
   color: var(--muted);
 }
 
-/* Session list (worktree-style rows) */
+/* Session list — always scrollable, never covered by project panel */
 .session-list,
 #conv-list {
   list-style: none;
-  padding: 0;
+  padding: 0 0 0.35rem;
   margin: 0;
-  overflow: auto;
-  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex: 1 1 auto;
   min-height: 0;
+  -webkit-overflow-scrolling: touch;
 }
 
 #conv-list li {
@@ -594,12 +628,12 @@ html[data-theme="light"] .settings-nav.active {
   color: var(--accent);
 }
 
-/* Rail footer — branch chip */
+/* Rail footer — branch chip (pinned bottom of left rail) */
 .rail-footer {
   flex-shrink: 0;
   padding-top: 0.4rem;
   border-top: 1px solid var(--border-soft);
-  margin-top: auto;
+  margin-top: 0.25rem;
 }
 .branch-inline {
   min-width: 0;
@@ -742,14 +776,23 @@ html[data-theme="light"] .settings-nav.active {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0 0.85rem;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
   min-height: 2.5rem;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   flex-shrink: 0;
   position: relative;
   z-index: 5;
+}
+
+/* Keep mode tabs readable; meta actions never crush them */
+.session-tabs-bar .session-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.session-tabs-bar .header-meta-actions {
+  flex: 0 0 auto;
 }
 
 .session-tabs {
@@ -840,14 +883,6 @@ html[data-theme="light"] .settings-nav.active {
   border: 0;
 }
 
-/* Project path: show end of path when long */
-#chat-folder {
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-  unicode-bidi: plaintext;
-}
-
 /* Live stage: only show while a run is active */
 .live-stage.idle[hidden],
 .live-stage[hidden] {
@@ -857,9 +892,93 @@ html[data-theme="light"] .settings-nav.active {
 /* File tree empty state */
 .file-tree .empty-hint,
 #file-tree.muted {
-  font-size: 0.85rem;
-  line-height: 1.45;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  padding: 0.5rem 0.15rem;
+  color: var(--muted);
 }
+
+/* Composer mode chip + Options disclosure */
+.composer-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-400);
+  font-size: 0.68rem;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+html[data-theme="light"] .composer-mode-chip {
+  color: var(--accent);
+}
+
+.composer-more {
+  position: relative;
+  flex-shrink: 0;
+}
+.composer-more-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted-strong);
+  font-size: 0.68rem;
+  font-weight: 500;
+  background: var(--panel);
+  user-select: none;
+}
+.composer-more-summary::-webkit-details-marker {
+  display: none;
+}
+.composer-more-summary:hover {
+  border-color: var(--border-strong);
+  color: var(--text-soft);
+}
+.composer-more[open] .composer-more-summary {
+  border-color: var(--accent-500);
+  color: var(--text);
+}
+.composer-more-panel {
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 30;
+  min-width: 15rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.composer-more-panel .mode-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+}
+.composer-opt-label {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.composer-more-panel select {
+  width: 100%;
+  font-size: 0.74rem;
+}
+.composer-more-panel .check-row {
+  margin: 0;
+}
+
+
 
 .header-meta-actions,
 .actions {
@@ -1761,6 +1880,8 @@ html[data-theme="light"] .md a {
   color: var(--muted);
   font-size: 0.62rem;
   text-align: center;
+  opacity: 0.9;
+  line-height: 1.35;
 }
 
 /* ==========================================================================
@@ -2791,6 +2912,10 @@ button.btn-block {
   position: relative;
   font-weight: 550;
 }
+#btn-tickets[hidden],
+.tickets-btn[hidden] {
+  display: none !important;
+}
 .tickets-badge {
   display: inline-grid;
   place-items: center;
@@ -2804,6 +2929,12 @@ button.btn-block {
   font-size: 0.6rem;
   font-weight: 700;
   line-height: 1;
+}
+.tickets-badge[hidden] {
+  display: none !important;
+}
+#btn-explain-codebase[hidden] {
+  display: none !important;
 }
 
 .tickets-modal {

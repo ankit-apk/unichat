@@ -34,7 +34,8 @@ let liveStageState = "idle";
 let ticketsViewMode = "board";
 let gitStatusCache = null;
 let rightTab = "files";
-let rightCollapsed = false;
+/** Inspector starts collapsed so the chat is the focus */
+let rightCollapsed = true;
 
 const FOLDER_LS_KEY = "unichat.activeFolder";
 const THEME_LS_KEY = "unichat.theme";
@@ -490,8 +491,8 @@ function setEmptyTimeline(root) {
   root.innerHTML = `
     <div class="timeline-empty">
       <div class="empty-icon">✦</div>
-      <h3>What would you like to do?</h3>
-      <p>Pick a mode above: <strong>Ask</strong> to understand, <strong>Plan</strong> for tickets, then <strong>Execute</strong> one ticket at a time. Edits stay isolated until you Apply.</p>
+      <h3>Start a chat</h3>
+      <p>Use the mode tabs: Ask → Plan → Execute. Your project is safe until you Apply.</p>
       <div class="empty-suggestions">
         <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Ask about codebase</button>
         <button type="button" class="empty-suggestion" data-mode="plan" data-suggestion="Make a plan for ">Create a plan</button>
@@ -663,8 +664,8 @@ function setActiveFolder(folder, { persistLocal = true, syncInputs = true } = {}
   }
   if ($("sidebar-project-state")) {
     $("sidebar-project-state").textContent = activeFolder
-      ? "Workspace protected"
-      : "Select a folder";
+      ? "Protected · click to change"
+      : "Click to set folder";
   }
   if (!currentConversationId && $("conv-meta")) {
     $("conv-meta").textContent = activeFolder
@@ -1293,7 +1294,7 @@ function fillWorkflowSelect() {
   const prev = sel.value;
   const wfs = appSettings?.workflows || [];
   sel.innerHTML =
-    `<option value="">Stock pipeline</option>` +
+    `<option value="">Default (recommended)</option>` +
     wfs
       .map(
         (w) =>
@@ -1312,6 +1313,34 @@ function normalizeMode(m) {
   if (["auto", "ask", "plan", "tickets", "execute", "workflow"].includes(m))
     return m;
   return "auto";
+}
+
+const MODE_CHIP_LABELS = {
+  auto: "Auto",
+  ask: "Ask",
+  plan: "Plan",
+  tickets: "Tickets",
+  execute: "Execute",
+  workflow: "Workflow",
+};
+
+/** Sync composer chip + advanced options with active mode */
+function updateComposerChrome(mode) {
+  const m = normalizeMode(mode || chatMode || "auto");
+  const chip = $("composer-mode-chip");
+  if (chip) chip.textContent = MODE_CHIP_LABELS[m] || m;
+  const planWrap = $("opt-plan-review-wrap");
+  const askWrap = $("opt-ask-review-wrap");
+  if (planWrap) planWrap.hidden = !(m === "plan" || m === "auto");
+  if (askWrap) askWrap.hidden = !(m === "ask" || m === "auto");
+  const note = $("isolation-note");
+  if (note) {
+    if (m === "ask") note.textContent = "Ask is read-only — nothing changes on disk";
+    else if (m === "plan") note.textContent = "Plan drafts tickets — Approve before Execute";
+    else if (m === "tickets") note.textContent = "Tickets mode edits the board only";
+    else if (m === "execute") note.textContent = "Execute works in isolation — Apply when ready";
+    else note.textContent = "Edits stay isolated until you Apply";
+  }
 }
 
 function renderAgentContext(ctx) {
@@ -1386,16 +1415,19 @@ function renderTicketBoard(plan) {
   if (!plan?.tickets?.length) {
     if (btn) {
       btn.hidden = true;
-      btn.setAttribute("aria-disabled", "true");
+      btn.style.display = "none";
     }
-    if (badge) badge.hidden = true;
+    if (badge) {
+      badge.hidden = true;
+      badge.textContent = "";
+    }
     closeTicketsModal();
     return;
   }
 
   if (btn) {
     btn.hidden = false;
-    btn.removeAttribute("aria-disabled");
+    btn.style.display = "";
   }
   const counts = { queued: 0, in_progress: 0, review: 0, done: 0, blocked: 0 };
   for (const t of plan.tickets) {
@@ -1408,6 +1440,7 @@ function renderTicketBoard(plan) {
     (counts.blocked || 0);
   if (badge) {
     badge.hidden = false;
+    badge.removeAttribute("hidden");
     badge.textContent = String(plan.tickets.length);
     badge.title = `${open} open · ${counts.done || 0} done`;
   }
@@ -3168,6 +3201,7 @@ function syncSessionTabs(mode) {
     wfTab.hidden = !hasWf && m !== "workflow";
     if (m === "workflow" || hasWf) wfTab.hidden = false;
   }
+  updateComposerChrome(m);
 }
 
 function setRightTab(name) {
@@ -3209,15 +3243,14 @@ async function loadFileTree() {
   if (!tree) return;
   const folder = activeFolder || $("chat-folder")?.value?.trim();
   if (!folder) {
-    tree.innerHTML = `<p class="muted empty-hint">Open a project to list files</p>`;
+    tree.innerHTML = `<p class="empty-hint">Set a project folder in the left sidebar. Use <strong>Changes</strong> after Execute to review patches.</p>`;
     return;
   }
-  // Lightweight: show common roots from project path (no full recursive API yet)
+  const name = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
   tree.innerHTML = `
     <div class="file-tree-root">
-      <div class="file-tree-item folder">📁 ${escapeHtml(folder.split(/[\\/]/).pop() || folder)}</div>
-      <div class="file-tree-item muted">Use Review changes for patch files</div>
-      <div class="file-tree-item muted">Path: ${escapeHtml(folder)}</div>
+      <div class="file-tree-item folder"><strong>${escapeHtml(name)}</strong></div>
+      <p class="empty-hint">Patches appear under <strong>Changes</strong> after Execute. Open the full diff to review before Apply.</p>
     </div>`;
 }
 
@@ -3236,6 +3269,11 @@ function refreshRightPanelFromRuns(runs) {
   if (ready?.id) {
     lastDiffRunId = ready.id;
     if (ready.state === "awaiting_approval") lastAwaitingRunId = ready.id;
+    // Surface inspector when there is something to apply
+    if (ready.state === "awaiting_approval" || ready.outcome === "changes_ready") {
+      toggleRightRail(false);
+      setRightTab("changes");
+    }
   }
   const n = ready?.checkpoint?.changeCount || 0;
   if (countEl) countEl.textContent = String(n || (ready ? "·" : "0"));
@@ -3422,6 +3460,11 @@ showSettingsSection("general");
 setEmptyTimeline($("timeline"));
 renderRunSummary([], []);
 hideLiveStageIdle();
+// Inspector starts collapsed (body class + rail)
+document.body.classList.add("right-collapsed");
+toggleRightRail(true);
+updateComposerChrome(chatMode || "auto");
+renderTicketBoard(null);
 setRightTab("files");
 syncSessionTabs(chatMode || "auto");
 updateStatusBar();
@@ -3432,6 +3475,9 @@ setActiveFolder(readStoredFolder(), { persistLocal: false });
 $("btn-use-folder")?.addEventListener("click", () => {
   rememberFolder($("chat-folder")?.value || "");
   refreshGitStatus();
+  // Collapse project panel so chat list is fully visible again
+  const sw = $("project-switcher");
+  if (sw) sw.open = false;
 });
 $("chat-folder")?.addEventListener("change", () => {
   const f = ($("chat-folder")?.value || "").trim();
