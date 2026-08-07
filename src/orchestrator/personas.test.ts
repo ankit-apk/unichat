@@ -55,7 +55,13 @@ describe("personas", () => {
     };
     const text = wrapWithPersona(
       persona,
-      { id: "s1", personaId: "p1", job: "edit", label: "Propose" },
+      {
+        id: "s1",
+        personaId: "p1",
+        agentId: "grok",
+        job: "edit",
+        label: "Propose",
+      },
       "User: fix bug",
     );
     expect(text).toContain("[PERSONA: David]");
@@ -75,14 +81,20 @@ describe("personas", () => {
       updatedAt: "",
     };
     expect(
-      roleForStep({ id: "s", personaId: "p1", job: "review" }, persona),
+      roleForStep(
+        { id: "s", personaId: "p1", agentId: "codex", job: "review" },
+        persona,
+      ),
     ).toBe("reviewer");
     expect(
-      roleForStep({ id: "s", personaId: "p1", job: "edit" }, persona),
+      roleForStep(
+        { id: "s", personaId: "p1", agentId: "grok", job: "edit" },
+        persona,
+      ),
     ).toBe("primary");
   });
 
-  it("resolves persona to agent config", () => {
+  it("resolves persona to agent config with step CLI override", () => {
     const settings = {
       agents,
       pipeline: {} as AppSettings["pipeline"],
@@ -101,5 +113,13 @@ describe("personas", () => {
     const { agent } = personaToAgentConfig(settings, persona, "primary");
     expect(agent.id).toBe("grok");
     expect(agent.name).toContain("David");
+    const { agent: viaCodex } = personaToAgentConfig(
+      settings,
+      persona,
+      "reviewer",
+      "codex",
+    );
+    expect(viaCodex.id).toBe("codex");
+    expect(viaCodex.name).toMatch(/David.*Codex/i);
   });
 });

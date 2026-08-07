@@ -1,13 +1,16 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>UniChat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Permission dialog (agent session/request_permission) -->
+  <!-- Permission dialog -->
   <div id="perm-modal" class="modal" hidden>
     <div class="modal-card perm-card">
       <h3 id="perm-title">Permission request</h3>
@@ -17,26 +20,48 @@
     </div>
   </div>
 
-  <div id="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <button type="button" class="brand-home" id="nav-chat" aria-label="Back to conversations">
+  <div id="app" class="super-shell">
+    <!-- LEFT: project + sessions (Super worktree sidebar) -->
+    <aside class="sidebar left-rail">
+      <div class="brand-row">
+        <button type="button" class="brand-home" id="nav-chat" aria-label="UniChat home">
           <span class="brand-mark" aria-hidden="true">U</span>
-          <span class="brand-name">UniChat</span>
+          <span class="brand-name">UNICHAT</span>
         </button>
-        <button type="button" class="icon-button" id="nav-settings" aria-label="Open settings" title="Settings">⚙</button>
+        <div class="brand-actions">
+          <button type="button" class="icon-button" id="btn-theme-toggle" title="Toggle light/dark" aria-label="Toggle theme">◐</button>
+          <button type="button" class="icon-button" id="nav-settings" aria-label="Settings" title="Settings">⚙</button>
+        </div>
       </div>
 
       <div id="sidebar-chat" class="sidebar-panel">
-        <button id="btn-new" class="new-conversation" type="button">
-          <span aria-hidden="true">＋</span> New conversation
-        </button>
+        <details class="project-switcher open-by-default" open>
+          <summary class="project-summary">
+            <span class="project-badge" aria-hidden="true">S</span>
+            <span class="project-summary-copy">
+              <strong id="sidebar-project-name">Choose a project</strong>
+              <span id="sidebar-project-state">Workspace protected</span>
+            </span>
+            <span class="project-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="project-popover">
+            <label>Project folder
+              <input id="chat-folder" type="text" placeholder="/absolute/path/to/repo" autocomplete="off" spellcheck="false" />
+            </label>
+            <button type="button" class="secondary compact" id="btn-use-folder">Use for new conversations</button>
+            <span id="project-bar-hint" class="muted project-bar-hint"></span>
+          </div>
+        </details>
+
+        <div class="rail-section-head">
+          <span>Sessions</span>
+          <button id="btn-new" class="icon-button" type="button" title="New conversation" aria-label="New conversation">＋</button>
+        </div>
         <label class="conversation-search">
           <span aria-hidden="true">⌕</span>
-          <input id="conversation-search" type="search" placeholder="Search conversations" autocomplete="off" />
+          <input id="conversation-search" type="search" placeholder="Search sessions" autocomplete="off" />
         </label>
-        <div class="sidebar-section-label">Recent</div>
-        <ul id="conv-list"></ul>
+        <ul id="conv-list" class="session-list"></ul>
       </div>
 
       <div id="sidebar-settings" class="sidebar-panel" hidden>
@@ -52,38 +77,8 @@
         <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
       </div>
 
-      <details class="project-switcher">
-        <summary>
-          <span class="project-icon" aria-hidden="true">⌂</span>
-          <span class="project-summary-copy">
-            <strong id="sidebar-project-name">Choose a project</strong>
-            <span id="sidebar-project-state">Workspace protected</span>
-          </span>
-          <span class="project-chevron" aria-hidden="true">⌃</span>
-        </summary>
-        <div class="project-popover">
-          <label>Project folder
-            <input id="chat-folder" type="text" placeholder="/absolute/path/to/repo" autocomplete="off" spellcheck="false" />
-          </label>
-          <button type="button" class="secondary compact" id="btn-use-folder">Use for new conversations</button>
-          <span id="project-bar-hint" class="muted project-bar-hint"></span>
-        </div>
-      </details>
-    </aside>
-
-    <!-- CHAT VIEW -->
-    <main id="view-chat" class="view chat-view">
-      <header class="top chat-header">
-        <div class="top-copy">
-          <p id="conv-meta" class="repo-name">No project selected</p>
-          <h2 id="conv-title">New conversation</h2>
-          <div id="live-stage" class="live-stage" hidden aria-live="polite">
-            <span class="live-stage-dot" aria-hidden="true"></span>
-            <span id="live-stage-label">Idle</span>
-            <ol id="live-stage-steps" class="live-stage-steps"></ol>
-          </div>
-        </div>
-        <div class="actions">
+      <div class="rail-footer">
+        <div class="branch-inline" id="branch-menu-inline">
           <details class="branch-menu" id="branch-menu" hidden>
             <summary class="branch-chip" id="branch-chip" title="Git branch">
               <span aria-hidden="true">⎇</span>
@@ -113,13 +108,39 @@
               <p id="branch-action-status" class="muted"></p>
             </div>
           </details>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER: agent tabs + chat -->
+    <main id="view-chat" class="view chat-view center-stage">
+      <header class="top chat-header session-tabs-bar">
+        <div class="session-tabs" id="session-tabs" role="tablist" aria-label="Agent sessions">
+          <button type="button" class="session-tab active" data-tab-mode="auto" role="tab">
+            <span class="tab-dot tab-dot-auto"></span> Auto
+          </button>
+          <button type="button" class="session-tab" data-tab-mode="ask" role="tab">
+            <span class="tab-dot tab-dot-ask"></span> Ask
+          </button>
+          <button type="button" class="session-tab" data-tab-mode="change" role="tab">
+            <span class="tab-dot tab-dot-change"></span> Change
+          </button>
+          <button type="button" class="session-tab" data-tab-mode="plan" role="tab">
+            <span class="tab-dot tab-dot-plan"></span> Plan
+          </button>
+          <button type="button" class="session-tab" id="tab-workflow" data-tab-mode="workflow" role="tab" hidden>
+            <span class="tab-dot tab-dot-wf"></span> Workflow
+          </button>
+        </div>
+        <div class="header-meta-actions">
           <span id="conversation-state" class="conversation-state" hidden></span>
-          <button id="btn-tickets" class="secondary compact tickets-btn" type="button" hidden>
+          <button id="btn-tickets" class="pill-btn tickets-btn" type="button" hidden>
             Plan <span id="tickets-badge" class="tickets-badge" hidden>0</span>
           </button>
-          <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh conversation" title="Refresh">↻</button>
+          <button type="button" class="pill-btn" id="btn-right-toggle" title="Toggle files panel">Files</button>
+          <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">↻</button>
           <details class="conversation-menu">
-            <summary class="icon-button" aria-label="Conversation details" title="Conversation details">•••</summary>
+            <summary class="icon-button" aria-label="Conversation details" title="Details">•••</summary>
             <div class="conversation-popover">
               <strong>Run configuration</strong>
               <div id="agent-context" class="agent-context" aria-live="polite"></div>
@@ -127,6 +148,19 @@
           </details>
         </div>
       </header>
+
+      <div class="title-strip">
+        <div class="title-strip-copy">
+          <p id="conv-meta" class="repo-name">No project selected</p>
+          <h2 id="conv-title">New conversation</h2>
+          <div id="live-stage" class="live-stage" hidden aria-live="polite">
+            <span class="live-stage-dot" aria-hidden="true"></span>
+            <span id="live-stage-label">Idle</span>
+            <ol id="live-stage-steps" class="live-stage-steps"></ol>
+          </div>
+        </div>
+        <button type="button" class="pill-btn ghost-pill" id="btn-explain-codebase" title="Ask about this codebase">explain this codebase</button>
+      </div>
 
       <div class="chat-main-split">
         <div class="conversation-column">
@@ -145,7 +179,7 @@
             <div class="run-summary-actions">
               <button id="btn-diff" class="secondary" type="button" disabled>Review changes</button>
               <button id="btn-apply" class="primary" type="button" disabled>Apply to project</button>
-              <button id="btn-force-apply" class="ghost" type="button" disabled title="Overwrite drifted paths; skip files already applied">Force apply</button>
+              <button id="btn-force-apply" class="ghost" type="button" disabled title="Overwrite drifted paths">Force apply</button>
               <button id="btn-retry" class="secondary" type="button" disabled>Retry stage</button>
               <button id="btn-more-cycles" class="primary" type="button" disabled>Continue review</button>
             </div>
@@ -162,93 +196,97 @@
               <div id="process-log" class="process-log" hidden></div>
             </div>
             <div class="composer-shell">
-              <textarea id="prompt" rows="2" placeholder="Ask about the codebase or describe a change…"></textarea>
-              <div class="composer-options" id="composer-options">
-                <label class="check-row compact-check" title="Ask clarifying questions before editing">
-                  <input id="opt-clarify" type="checkbox" />
-                  <span>Clarify first</span>
-                </label>
-                <label class="check-row compact-check" title="Second agent reviews the plan (Plan mode)">
-                  <input id="opt-plan-review" type="checkbox" />
-                  <span>Review plan</span>
-                </label>
-              </div>
-              <div class="composer-actions">
-                <label class="mode-label">
-                  <span class="sr-only">Intent</span>
-                  <select id="chat-mode" title="Choose how UniChat should handle this message">
-                    <option value="auto">Auto</option>
-                    <option value="ask">Ask only</option>
-                    <option value="change">Make a change</option>
-                    <option value="plan">Create a plan</option>
-                  </select>
-                </label>
-                <label class="mode-label" title="Custom multi-persona workflow (optional)">
-                  <span class="sr-only">Workflow</span>
-                  <select id="chat-workflow">
-                    <option value="">Default pipeline</option>
-                  </select>
-                </label>
-                <span id="status" class="status-pill"></span>
-                <button id="btn-stop" class="secondary danger-action" type="button" disabled>Stop</button>
-                <button id="btn-run" class="send-button" type="button" aria-label="Send message">Send <span aria-hidden="true">↑</span></button>
+              <textarea id="prompt" rows="2" placeholder="type a message…"></textarea>
+              <div class="composer-toolbar">
+                <div class="composer-toolbar-left">
+                  <label class="mode-label">
+                    <select id="chat-mode" title="Intent">
+                      <option value="auto">Auto</option>
+                      <option value="ask">Ask only</option>
+                      <option value="change">Make a change</option>
+                      <option value="plan">Create a plan</option>
+                    </select>
+                  </label>
+                  <label class="mode-label" title="Custom workflow">
+                    <select id="chat-workflow">
+                      <option value="">Default pipeline</option>
+                    </select>
+                  </label>
+                  <label class="check-row compact-check" title="Clarify first">
+                    <input id="opt-clarify" type="checkbox" />
+                    <span>Clarify</span>
+                  </label>
+                  <label class="check-row compact-check" title="Review plan">
+                    <input id="opt-plan-review" type="checkbox" />
+                    <span>Review plan</span>
+                  </label>
+                </div>
+                <div class="composer-toolbar-right">
+                  <span id="status" class="status-pill"></span>
+                  <button id="btn-stop" class="secondary danger-action" type="button" disabled>Stop</button>
+                  <button id="btn-run" class="send-button" type="button" aria-label="Send">
+                    <span aria-hidden="true">↑</span>
+                  </button>
+                </div>
               </div>
             </div>
-            <p class="isolation-note">Changes stay isolated until you review and apply them.</p>
+            <p class="isolation-note">Isolated until you review and apply · parallel agents · keyboard-first</p>
           </footer>
         </div>
       </div>
+
+      <div class="status-bar">
+        <span class="status-bar-item" id="status-bar-branch">⎇ —</span>
+        <span class="status-bar-item muted" id="status-bar-path"></span>
+        <span class="status-bar-spacer"></span>
+        <span class="status-bar-item muted" id="status-bar-hint">UniChat · ACP multi-agent</span>
+      </div>
     </main>
 
-    <!-- Full-screen diff viewer -->
-    <div id="diff-panel" class="diff-modal" hidden aria-label="Review changes" role="dialog" aria-modal="true">
-      <div class="diff-modal-backdrop" id="diff-modal-backdrop"></div>
-      <div class="diff-modal-panel">
-        <div class="diff-panel-head">
-          <div>
-            <strong>Review changes</strong>
-            <p class="diff-hint" id="diff-hint">Select the files you want to apply.</p>
-          </div>
-          <div class="diff-head-actions">
-            <input type="search" id="diff-file-filter" class="diff-file-filter" placeholder="Filter files…" autocomplete="off" />
-            <button type="button" class="icon-button" id="btn-close-diff" aria-label="Close changes">×</button>
-          </div>
+    <!-- RIGHT: files / changes (Super inspector) -->
+    <aside class="right-rail" id="right-rail">
+      <div class="right-tabs" role="tablist">
+        <button type="button" class="right-tab active" data-right-tab="files">Files</button>
+        <button type="button" class="right-tab" data-right-tab="changes">Changes <span id="right-changes-count">0</span></button>
+        <button type="button" class="right-tab" data-right-tab="checks">Checks</button>
+      </div>
+      <div class="right-pane" id="right-pane-files">
+        <div class="right-pane-head">Project tree</div>
+        <div id="file-tree" class="file-tree muted">Open a project to list files</div>
+      </div>
+      <div class="right-pane" id="right-pane-changes" hidden>
+        <div class="right-pane-head">Pending changes</div>
+        <div id="changes-list" class="changes-list">
+          <p class="muted empty-hint">No patch yet — run Change or a workflow</p>
         </div>
-        <div class="diff-panel-body">
-          <div class="diff-files-column">
-            <button type="button" class="link-button select-all" id="btn-select-all-diff">Select all</button>
-            <div id="diff-file-list" class="diff-file-list"></div>
-          </div>
-          <div class="diff-code-column">
-            <div id="diff-selected-title" class="diff-selected-title">Choose a file</div>
-            <pre id="diff-content" class="diff-content" tabindex="0"></pre>
-          </div>
-        </div>
-        <div class="diff-actions">
-          <span class="diff-safety">Nothing touches your project until Apply. Keys: j/k files · esc close</span>
-          <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
-          <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
+        <div class="right-pane-actions">
+          <button type="button" class="secondary compact" id="btn-open-diff-right" disabled>Open diff</button>
         </div>
       </div>
-    </div>
+      <div class="right-pane" id="right-pane-checks" hidden>
+        <div class="right-pane-head">Pipeline checks</div>
+        <ul id="checks-list" class="checks-list">
+          <li class="muted">Gates and stage status appear during a run</li>
+        </ul>
+      </div>
+    </aside>
 
-    <!-- SETTINGS VIEW -->
-    <main id="view-settings" class="view" hidden>
+    <!-- SETTINGS (full width overlay stage) -->
+    <main id="view-settings" class="view settings-view" hidden>
       <header class="top">
         <div class="top-copy">
           <h2>Settings</h2>
-          <p class="muted" id="settings-subtitle">Configure agents, pipeline, and workspace defaults</p>
+          <p class="muted" id="settings-subtitle">Agents, pipeline, personas, workflows, workspace</p>
         </div>
         <div class="actions">
           <button id="btn-settings-save" class="primary" type="button">Save changes</button>
         </div>
       </header>
-
       <div class="settings-body">
         <section class="settings-section" data-section="general" id="sec-general">
           <div class="settings-card">
             <h3>General</h3>
-            <p class="section-desc">Defaults applied to new conversations and runs.</p>
+            <p class="section-desc">Defaults for new conversations and runs.</p>
             <div class="form-grid">
               <label>Default project folder
                 <input id="set-folder" type="text" placeholder="/absolute/path/to/project" autocomplete="off" />
@@ -273,23 +311,15 @@
         <section class="settings-section" data-section="agents" id="sec-agents" hidden>
           <div class="settings-card">
             <h3>Connected agents</h3>
-            <p class="section-desc">
-              ACP CLIs UniChat can spawn. Probe to verify connectivity. Model, thinking level, and other
-              options appear after the agent advertises session config options.
-            </p>
+            <p class="section-desc">ACP CLIs UniChat can spawn. Probe to verify connectivity.</p>
             <div id="agents-list" class="agents-list"></div>
-            <p class="hint muted">
-              Adding custom ACP agents (command + args) is supported via settings file; UI add-agent is next.
-            </p>
           </div>
         </section>
 
         <section class="settings-section" data-section="pipeline" id="sec-pipeline" hidden>
           <div class="settings-card">
             <h3>Pipeline</h3>
-            <p class="section-desc">
-              You → Editor ⇄ Reviewer → final reply. Assign which connected agent fills each slot.
-            </p>
+            <p class="section-desc">Editor ⇄ Reviewer slots and defaults.</p>
             <div class="form-grid">
               <label>Editor (primary)
                 <select id="set-editor"></select>
@@ -312,28 +342,24 @@
               </label>
               <label class="check-row">
                 <input id="set-skip-review" type="checkbox" />
-                <span>Advanced: skip second-agent review on Change</span>
+                <span>Skip second-agent review on Change</span>
               </label>
               <label class="check-row">
                 <input id="set-auto-approve-perms" type="checkbox" />
-                <span><strong>Do not ask permissions</strong> — auto-approve agent tool prompts (less safe)</span>
+                <span><strong>Do not ask permissions</strong> — auto-approve tool prompts</span>
               </label>
               <label class="check-row">
                 <input id="set-notification-sounds" type="checkbox" checked />
-                <span>Notification sounds (ready / needs attention / failed)</span>
+                <span>Notification sounds</span>
               </label>
               <label class="check-row">
                 <input id="set-clarify-first" type="checkbox" />
-                <span>Clarify first — ask questions when Change/Plan scope is ambiguous</span>
+                <span>Clarify first when scope is ambiguous</span>
               </label>
               <label class="check-row">
                 <input id="set-review-plan" type="checkbox" />
-                <span>Review plan with second agent (Plan mode)</span>
+                <span>Review plan with second agent</span>
               </label>
-            </div>
-            <div class="flow-diagram muted">
-              <strong>Auto</strong> routes questions → Ask, edits → Change.
-              <strong>Plan</strong> is read-only; open <strong>Tickets</strong> to start implementation (not a permanent mode).
             </div>
           </div>
         </section>
@@ -341,10 +367,7 @@
         <section class="settings-section" data-section="personas" id="sec-personas" hidden>
           <div class="settings-card">
             <h3>Personas</h3>
-            <p class="section-desc">
-              Named cast members with a system prompt over a connected agent (e.g. David on Grok, Lucy on Codex).
-              Personas are prompt-layer only — isolation and apply rules still apply.
-            </p>
+            <p class="section-desc">Named cast members with system prompts over a CLI agent.</p>
             <div id="personas-list" class="personas-list"></div>
             <button type="button" class="secondary" id="btn-persona-add">Add persona</button>
           </div>
@@ -353,10 +376,7 @@
         <section class="settings-section" data-section="workflows" id="sec-workflows" hidden>
           <div class="settings-card">
             <h3>Workflows</h3>
-            <p class="section-desc">
-              Multi-step pipelines using personas (e.g. David proposes → Lucy reviews → Luke plans → Drake critiques).
-              Pick a workflow in the composer to run it instead of the stock pipeline.
-            </p>
+            <p class="section-desc">Multi-step persona pipelines. Each step picks a CLI.</p>
             <div id="workflows-list" class="workflows-list"></div>
             <button type="button" class="secondary" id="btn-workflow-add">Add workflow</button>
           </div>
@@ -365,20 +385,19 @@
         <section class="settings-section" data-section="workspace" id="sec-workspace" hidden>
           <div class="settings-card">
             <h3>Workspace</h3>
-            <p class="section-desc">Isolation and safety defaults for this machine.</p>
+            <p class="section-desc">Isolation and safety defaults.</p>
             <ul class="info-list">
-              <li>Each run uses an isolated copy of the project (never writes live tree until Apply).</li>
-              <li>Reviewer sessions are filesystem read-only even if the CLI offers full-access modes.</li>
-              <li>OS sandbox (seatbelt/bwrap) confines agent/test writes when available.</li>
-              <li>Dependency dirs (<code>node_modules</code>, <code>.venv</code>, …) are re-linked into isolation for tests.</li>
-              <li>Data directory: configured via <code>UNICHAT_DATA</code> (default <code>~/.unichat</code>).</li>
+              <li>Each run uses an isolated copy (never live until Apply).</li>
+              <li>Reviewer sessions are filesystem read-only.</li>
+              <li>OS sandbox confines agent/test writes when available.</li>
+              <li>Data: <code>UNICHAT_DATA</code> (default <code>~/.unichat</code>).</li>
             </ul>
             <div class="form-grid" style="margin-top:1rem">
               <button type="button" class="ghost" id="btn-run-retention">Run retention cleanup</button>
               <button type="button" class="ghost" id="btn-recover-applies">Recover incomplete applies</button>
               <p id="admin-status" class="muted"></p>
             </div>
-            <label>Default project folder (same as General)
+            <label>Default project folder
               <input id="set-folder-ws" type="text" placeholder="/absolute/path/to/project" autocomplete="off" />
             </label>
           </div>
@@ -389,7 +408,39 @@
     </main>
   </div>
 
-  <!-- Spacious tickets surface (board + roadmap tree) -->
+  <!-- Full-screen diff -->
+  <div id="diff-panel" class="diff-modal" hidden aria-label="Review changes" role="dialog" aria-modal="true">
+    <div class="diff-modal-backdrop" id="diff-modal-backdrop"></div>
+    <div class="diff-modal-panel">
+      <div class="diff-panel-head">
+        <div>
+          <strong>Review changes</strong>
+          <p class="diff-hint" id="diff-hint">Select files to apply.</p>
+        </div>
+        <div class="diff-head-actions">
+          <input type="search" id="diff-file-filter" class="diff-file-filter" placeholder="Filter files…" autocomplete="off" />
+          <button type="button" class="icon-button" id="btn-close-diff" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="diff-panel-body">
+        <div class="diff-files-column">
+          <button type="button" class="link-button select-all" id="btn-select-all-diff">Select all</button>
+          <div id="diff-file-list" class="diff-file-list"></div>
+        </div>
+        <div class="diff-code-column">
+          <div id="diff-selected-title" class="diff-selected-title">Choose a file</div>
+          <pre id="diff-content" class="diff-content" tabindex="0"></pre>
+        </div>
+      </div>
+      <div class="diff-actions">
+        <span class="diff-safety">Nothing touches your project until Apply · j/k files · esc close</span>
+        <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
+        <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tickets modal -->
   <div id="tickets-modal" class="tickets-modal" hidden>
     <div class="tickets-modal-backdrop" id="tickets-modal-backdrop"></div>
     <div class="tickets-modal-panel tickets-modal-spacious" role="dialog" aria-modal="true" aria-labelledby="tickets-modal-title">
@@ -407,47 +458,28 @@
           <button type="button" class="ghost" id="btn-close-tickets">Close</button>
         </div>
       </header>
-
       <section class="tickets-timeline-wrap">
         <div class="tickets-timeline-label">Progress · first → last</div>
-        <div id="tickets-timeline" class="tickets-timeline" aria-label="Ticket progress timeline"></div>
+        <div id="tickets-timeline" class="tickets-timeline"></div>
         <p id="tickets-now-line" class="tickets-now-line muted"></p>
       </section>
-
       <p id="plan-review-banner" class="plan-review-banner" hidden></p>
-
       <section class="tickets-board-body" id="tickets-view-board">
         <div class="tickets-columns-head">
           <span>Board</span>
-          <span class="muted" id="tickets-board-hint">Click a ticket to implement it</span>
+          <span class="muted" id="tickets-board-hint">Click a ticket to implement</span>
         </div>
         <div id="tickets-columns" class="tickets-columns tickets-columns-roomy">
-          <div class="tickets-col" data-col="queued">
-            <h3>To do</h3>
-            <ul class="ticket-list" data-status="queued"></ul>
-          </div>
-          <div class="tickets-col" data-col="in_progress">
-            <h3>In progress</h3>
-            <ul class="ticket-list" data-status="in_progress"></ul>
-          </div>
-          <div class="tickets-col" data-col="review">
-            <h3>Review</h3>
-            <ul class="ticket-list" data-status="review"></ul>
-          </div>
-          <div class="tickets-col" data-col="done">
-            <h3>Done</h3>
-            <ul class="ticket-list" data-status="done"></ul>
-          </div>
-          <div class="tickets-col" data-col="blocked">
-            <h3>Blocked</h3>
-            <ul class="ticket-list" data-status="blocked"></ul>
-          </div>
+          <div class="tickets-col" data-col="queued"><h3>To do</h3><ul class="ticket-list" data-status="queued"></ul></div>
+          <div class="tickets-col" data-col="in_progress"><h3>In progress</h3><ul class="ticket-list" data-status="in_progress"></ul></div>
+          <div class="tickets-col" data-col="review"><h3>Review</h3><ul class="ticket-list" data-status="review"></ul></div>
+          <div class="tickets-col" data-col="done"><h3>Done</h3><ul class="ticket-list" data-status="done"></ul></div>
+          <div class="tickets-col" data-col="blocked"><h3>Blocked</h3><ul class="ticket-list" data-status="blocked"></ul></div>
         </div>
       </section>
-
       <section class="tickets-tree-body" id="tickets-view-tree" hidden>
-        <div class="tickets-tree-legend muted">User goal → tickets (depends-on / yields)</div>
-        <div id="tickets-tree" class="tickets-tree" aria-label="Ticket dependency tree"></div>
+        <div class="tickets-tree-legend muted">User goal → tickets</div>
+        <div id="tickets-tree" class="tickets-tree"></div>
       </section>
     </div>
   </div>

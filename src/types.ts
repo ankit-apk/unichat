@@ -277,6 +277,11 @@ export type WorkflowStepJob =
 export interface WorkflowStep {
   id: string;
   personaId: string;
+  /**
+   * Which ACP CLI / agent profile to launch for this step (e.g. grok, codex).
+   * Required for clear casting — not only inferred from the persona.
+   */
+  agentId: string;
   job: WorkflowStepJob;
   /** Short UI label (e.g. "Propose", "Strict review"). */
   label?: string;

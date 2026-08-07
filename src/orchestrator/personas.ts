@@ -37,26 +37,39 @@ export function getWorkflow(
 
 /**
  * Map persona → AgentConfig. Role is primary for RW jobs, reviewer for RO.
+ * @param agentIdOverride — step-level CLI (preferred over persona.agentId)
  */
 export function personaToAgentConfig(
   settings: AppSettings,
   persona: Persona,
   role: "primary" | "reviewer",
+  agentIdOverride?: string,
 ): { agent: AgentConfig; configDefaults: Record<string, SessionOptionValue> } {
-  const profile = settings.agents.find((a) => a.id === persona.agentId && a.enabled);
+  const agentId = (agentIdOverride || persona.agentId || "").trim();
+  if (!agentId) {
+    throw new Error(
+      `Persona "${persona.name}" has no CLI selected — set agentId on the workflow step or persona`,
+    );
+  }
+  const profile = settings.agents.find((a) => a.id === agentId && a.enabled);
   if (!profile) {
     throw new Error(
-      `Persona "${persona.name}" backs agent "${persona.agentId}" which is missing or disabled`,
+      `CLI/agent "${agentId}" for persona "${persona.name}" is missing or disabled`,
     );
   }
   const agent = profileToAgentConfig(profile, role);
-  // Surface persona name in UI/timeline while keeping agent id for process launch
-  agent.name = `${persona.name} (${profile.name})`;
+  // Surface persona name + CLI in UI/timeline
+  agent.name = `${persona.name} · ${profile.name}`;
   const configDefaults = {
     ...(profile.configDefaults ?? {}),
     ...(persona.configDefaults ?? {}),
   };
   return { agent, configDefaults };
+}
+
+/** Effective CLI for a step: step.agentId, else persona default. */
+export function stepAgentId(step: WorkflowStep, persona: Persona): string {
+  return (step.agentId || persona.agentId || "").trim();
 }
 
 /** Role hint from job + persona.access */
@@ -163,6 +176,7 @@ export function defaultExampleWorkflow(): Workflow {
       {
         id: "s1",
         personaId: "persona_david",
+        agentId: "grok",
         job: "edit",
         label: "Propose changes",
         instructions: "Implement the user request in the isolation workspace.",
@@ -170,6 +184,7 @@ export function defaultExampleWorkflow(): Workflow {
       {
         id: "s2",
         personaId: "persona_lucy",
+        agentId: "codex",
         job: "review",
         label: "Review patch",
         instructions: "Review the concrete patch bundle and isolation tree.",
@@ -177,6 +192,7 @@ export function defaultExampleWorkflow(): Workflow {
       {
         id: "s3",
         personaId: "persona_luke",
+        agentId: "grok",
         job: "plan",
         label: "Create plan",
         instructions:
@@ -185,6 +201,7 @@ export function defaultExampleWorkflow(): Workflow {
       {
         id: "s4",
         personaId: "persona_drake",
+        agentId: "codex",
         job: "review_plan",
         label: "Review plan",
         instructions: "Critique the plan structure, risks, and tickets.",

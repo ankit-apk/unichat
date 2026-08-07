@@ -189,7 +189,13 @@ export async function executeWorkflowRun(
         );
       }
       const role = roleForStep(step, persona);
-      const { agent } = personaToAgentConfig(settings, persona, role);
+      const cliId = (step.agentId || persona.agentId || "").trim();
+      if (!cliId) {
+        throw new Error(
+          `Step ${i + 1} (${step.label || step.job}): choose a CLI/agent for this step`,
+        );
+      }
+      const { agent } = personaToAgentConfig(settings, persona, role, cliId);
       run.currentRound = i + 1;
       run.state =
         step.job === "edit" || step.job === "implement" || step.job === "custom"
@@ -202,12 +208,17 @@ export async function executeWorkflowRun(
       emit(
         "workflow_step",
         "orchestrator",
-        `Step ${i + 1}/${workflow.steps.length}: ${persona.name} · ${step.label || step.job}`,
+        `Step ${i + 1}/${workflow.steps.length}: ${persona.name} · ${cliId} · ${step.label || step.job}`,
         {
           chatVisible: true,
           stepIndex: i,
           step,
-          persona: { id: persona.id, name: persona.name, agentId: persona.agentId },
+          persona: {
+            id: persona.id,
+            name: persona.name,
+            agentId: cliId,
+          },
+          agentId: cliId,
         },
       );
 

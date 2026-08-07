@@ -31,8 +31,11 @@ let lastSoundKey = "";
 let liveStageState = "idle";
 let ticketsViewMode = "board";
 let gitStatusCache = null;
+let rightTab = "files";
+let rightCollapsed = false;
 
 const FOLDER_LS_KEY = "unichat.activeFolder";
+const THEME_LS_KEY = "unichat.theme";
 const STAGE_ORDER = [
   { key: "isolating", label: "Isolate" },
   { key: "editing", label: "Edit" },
@@ -578,8 +581,10 @@ function showView(view) {
   $("view-settings").hidden = isChat;
   $("sidebar-chat").hidden = !isChat;
   $("sidebar-settings").hidden = isChat;
-  $("nav-chat").classList.toggle("active", isChat);
-  $("nav-settings").classList.toggle("active", !isChat);
+  $("nav-chat")?.classList.toggle("active", isChat);
+  $("nav-settings")?.classList.toggle("active", !isChat);
+  document.body.classList.toggle("settings-open", !isChat);
+  if ($("right-rail")) $("right-rail").hidden = !isChat;
   if (!isChat) {
     loadSettingsIntoForm().catch(console.error);
   }
@@ -596,6 +601,8 @@ function showSettingsSection(section) {
     general: "General defaults for new runs",
     agents: "ACP agents, models, and option defaults",
     pipeline: "Editor / reviewer slots and rounds",
+    personas: "Named cast members and system prompts",
+    workflows: "Multi-step persona pipelines",
     workspace: "Isolation and safety notes",
   };
   $("settings-subtitle").textContent = titles[section] || "Settings";
@@ -1113,10 +1120,21 @@ function renderWorkflowsList() {
   root.innerHTML = appSettings.workflows
     .map((w, wi) => {
       const steps = (w.steps || [])
-        .map(
-          (s, si) => `<div class="wf-step-row" data-wf="${wi}" data-step="${si}">
+        .map((s, si) => {
+          const persona = (appSettings.personas || []).find(
+            (p) => p.id === s.personaId,
+          );
+          const cli =
+            s.agentId || persona?.agentId || appSettings.agents?.[0]?.id || "grok";
+          return `<div class="wf-step-row" data-wf="${wi}" data-step="${si}">
           <label>Persona
             <select data-s-field="personaId">${personaOptionsHtml(s.personaId)}</select>
+          </label>
+          <label>CLI / agent
+            <select data-s-field="agentId" required title="Which CLI runs this step">
+              <option value="" disabled${cli ? "" : " selected"}>— choose CLI —</option>
+              ${agentOptionsHtml(cli)}
+            </select>
           </label>
           <label>Job
             <select data-s-field="job">
@@ -1133,8 +1151,8 @@ function renderWorkflowsList() {
           <label style="grid-column:1/-1">Instructions
             <input type="text" data-s-field="instructions" value="${escapeHtml(s.instructions || "")}" />
           </label>
-        </div>`,
-        )
+        </div>`;
+        })
         .join("");
       return `<div class="workflow-card" data-workflow-idx="${wi}">
         <h4>${escapeHtml(w.name || "Workflow")}</h4>
@@ -1156,6 +1174,13 @@ function renderWorkflowsList() {
       fillWorkflowSelect();
     });
     el.addEventListener("change", () => {
+      // When persona changes, default CLI to that persona's backing agent
+      if (el.getAttribute("data-s-field") === "personaId") {
+        const row = el.closest(".wf-step-row");
+        const agentSel = row?.querySelector('[data-s-field="agentId"]');
+        const p = (appSettings.personas || []).find((x) => x.id === el.value);
+        if (agentSel && p?.agentId) agentSel.value = p.agentId;
+      }
       markDirty();
       syncWorkflowsFromDom();
       fillWorkflowSelect();
@@ -1178,6 +1203,7 @@ function renderWorkflowsList() {
       appSettings.workflows[i].steps.push({
         id: newLocalId("s"),
         personaId: personas[0]?.id || "",
+        agentId: personas[0]?.agentId || appSettings.agents?.[0]?.id || "grok",
         job: "edit",
         label: "Step",
         instructions: "",
@@ -1210,9 +1236,16 @@ function syncWorkflowsFromDom() {
     card.querySelectorAll(".wf-step-row").forEach((row, si) => {
       const prevS = (prev.steps || [])[si] || {};
       const g = (f) => row.querySelector(`[data-s-field="${f}"]`)?.value ?? "";
+      const personaId = g("personaId");
+      const persona = (appSettings.personas || []).find((p) => p.id === personaId);
       steps.push({
         id: prevS.id || newLocalId("s"),
-        personaId: g("personaId"),
+        personaId,
+        agentId:
+          g("agentId") ||
+          persona?.agentId ||
+          appSettings.agents?.[0]?.id ||
+          "grok",
         job: g("job") || "custom",
         label: g("label"),
         instructions: g("instructions"),
@@ -1760,7 +1793,14 @@ async function loadConversations() {
       listStatus = new Date(c.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" });
     }
     li.dataset.search = String(c.title || "").toLowerCase();
-    li.innerHTML = `<div class="title">${escapeHtml(c.title)}</div><div class="conversation-meta"><span class="conversation-dot${dotClass}"></span>${escapeHtml(listStatus)}</div>`;
+    const modeHint = c.mode && c.mode !== "auto" ? c.mode : "";
+    li.innerHTML = `<div class="session-row">
+      <span class="conversation-dot${dotClass}"></span>
+      <div class="session-row-copy">
+        <div class="title">${escapeHtml(c.title)}</div>
+        <div class="conversation-meta">${escapeHtml(listStatus)}${modeHint ? ` · ${escapeHtml(modeHint)}` : ""}</div>
+      </div>
+    </div>`;
     li.onclick = () => {
       showView("chat");
       selectConversation(c.id);
@@ -1797,7 +1837,10 @@ async function selectConversation(id) {
     chatMode = normalizeMode(data.conversation.mode);
     renderAgentContext(data.agentContext || agentContext);
   }
+  syncSessionTabs(chatMode);
+  updateStatusBar();
   renderTicketBoard(data.conversation.plan);
+  refreshRightPanelFromRuns(data.runs);
   planRunIds = new Set(
     data.runs
       .filter((run) => run.taskContext?.mode === "plan")
@@ -2736,6 +2779,8 @@ async function refreshGitStatus() {
   const menu = $("branch-menu");
   if (!folder) {
     if (menu) menu.hidden = true;
+    updateStatusBar();
+    loadFileTree();
     return;
   }
   try {
@@ -2746,6 +2791,8 @@ async function refreshGitStatus() {
     gitStatusCache = st;
     if (!st.isRepo) {
       if (menu) menu.hidden = true;
+      updateStatusBar();
+      loadFileTree();
       return;
     }
     if (menu) menu.hidden = false;
@@ -2777,8 +2824,11 @@ async function refreshGitStatus() {
     if ($("branch-sync-from") && !$("branch-sync-from").value) {
       $("branch-sync-from").value = "main";
     }
+    updateStatusBar();
+    loadFileTree();
   } catch {
     if (menu) menu.hidden = true;
+    updateStatusBar();
   }
 }
 
@@ -2829,6 +2879,197 @@ $("btn-branch-rebase")?.addEventListener("click", () => {
   gitAction("/api/git/sync", { folder, fromBranch, strategy: "rebase" });
 });
 
+/* —— Super-style shell: theme, tabs, right rail —— */
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t);
+  try {
+    localStorage.setItem(THEME_LS_KEY, t);
+  } catch {
+    /* */
+  }
+  const btn = $("btn-theme-toggle");
+  if (btn) btn.title = t === "dark" ? "Switch to light" : "Switch to dark";
+}
+
+function initTheme() {
+  let t = "dark";
+  try {
+    t = localStorage.getItem(THEME_LS_KEY) || "dark";
+  } catch {
+    /* */
+  }
+  if (
+    t !== "light" &&
+    t !== "dark" &&
+    window.matchMedia?.("(prefers-color-scheme: light)").matches
+  ) {
+    t = "light";
+  }
+  applyTheme(t === "light" ? "light" : "dark");
+}
+
+function syncSessionTabs(mode) {
+  const m = normalizeMode(mode || chatMode || "auto");
+  document.querySelectorAll(".session-tab[data-tab-mode]").forEach((tab) => {
+    const tm = tab.getAttribute("data-tab-mode");
+    tab.classList.toggle("active", tm === m || (m === "workflow" && tm === "workflow"));
+  });
+  const wfTab = $("tab-workflow");
+  if (wfTab) {
+    const hasWf = Boolean($("chat-workflow")?.value);
+    wfTab.hidden = !hasWf && m !== "workflow";
+    if (m === "workflow" || hasWf) wfTab.hidden = false;
+  }
+}
+
+function setRightTab(name) {
+  rightTab = name === "changes" || name === "checks" ? name : "files";
+  document.querySelectorAll(".right-tab").forEach((t) => {
+    t.classList.toggle("active", t.getAttribute("data-right-tab") === rightTab);
+  });
+  if ($("right-pane-files")) $("right-pane-files").hidden = rightTab !== "files";
+  if ($("right-pane-changes")) $("right-pane-changes").hidden = rightTab !== "changes";
+  if ($("right-pane-checks")) $("right-pane-checks").hidden = rightTab !== "checks";
+}
+
+function toggleRightRail(force) {
+  const rail = $("right-rail");
+  if (!rail) return;
+  rightCollapsed = typeof force === "boolean" ? force : !rightCollapsed;
+  rail.classList.toggle("collapsed", rightCollapsed);
+  document.body.classList.toggle("right-collapsed", rightCollapsed);
+  const btn = $("btn-right-toggle");
+  if (btn) btn.classList.toggle("active", !rightCollapsed);
+}
+
+function updateStatusBar() {
+  const br = $("status-bar-branch");
+  const pathEl = $("status-bar-path");
+  if (br) {
+    const name = $("branch-name")?.textContent || gitStatusCache?.branch || "—";
+    br.textContent = `⎇ ${name}`;
+  }
+  if (pathEl) {
+    pathEl.textContent = activeFolder
+      ? activeFolder.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-2).join("/")
+      : "";
+  }
+}
+
+async function loadFileTree() {
+  const tree = $("file-tree");
+  if (!tree) return;
+  const folder = activeFolder || $("chat-folder")?.value?.trim();
+  if (!folder) {
+    tree.innerHTML = `<p class="muted empty-hint">Open a project to list files</p>`;
+    return;
+  }
+  // Lightweight: show common roots from project path (no full recursive API yet)
+  tree.innerHTML = `
+    <div class="file-tree-root">
+      <div class="file-tree-item folder">📁 ${escapeHtml(folder.split(/[\\/]/).pop() || folder)}</div>
+      <div class="file-tree-item muted">Use Review changes for patch files</div>
+      <div class="file-tree-item muted">Path: ${escapeHtml(folder)}</div>
+    </div>`;
+}
+
+function refreshRightPanelFromRuns(runs) {
+  const list = $("changes-list");
+  const countEl = $("right-changes-count");
+  const openDiff = $("btn-open-diff-right");
+  const checks = $("checks-list");
+  if (!list) return;
+  const ready = (runs || []).find(
+    (r) =>
+      r.state === "awaiting_approval" ||
+      r.outcome === "changes_ready" ||
+      r.patchBundlePath,
+  );
+  if (ready?.id) {
+    lastDiffRunId = ready.id;
+    if (ready.state === "awaiting_approval") lastAwaitingRunId = ready.id;
+  }
+  const n = ready?.checkpoint?.changeCount || 0;
+  if (countEl) countEl.textContent = String(n || (ready ? "·" : "0"));
+  if (ready) {
+    list.innerHTML = `<div class="change-card">
+      <strong>Patch ready</strong>
+      <p class="muted">${escapeHtml(ready.outcome || ready.state)} · ${n || "?"} file(s)</p>
+      <button type="button" class="secondary compact" id="btn-changes-open">Open full diff</button>
+    </div>`;
+    list.querySelector("#btn-changes-open")?.addEventListener("click", () => {
+      if (lastDiffRunId) openDiffForRun(lastDiffRunId);
+    });
+    if (openDiff) openDiff.disabled = false;
+  } else {
+    list.innerHTML = `<p class="muted empty-hint">No patch yet — run Change or a workflow</p>`;
+    if (openDiff) openDiff.disabled = true;
+  }
+  if (checks) {
+    const latest = (runs || [])[0];
+    if (!latest) {
+      checks.innerHTML = `<li class="muted">Gates and stage status appear during a run</li>`;
+    } else {
+      checks.innerHTML = `
+        <li><span class="check-dot"></span> State: ${escapeHtml(latest.state)}</li>
+        <li><span class="check-dot"></span> Outcome: ${escapeHtml(latest.outcome || "—")}</li>
+        <li><span class="check-dot"></span> Round: ${escapeHtml(String(latest.currentRound || 0))}/${escapeHtml(String(latest.maxRounds || "—"))}</li>
+        ${latest.error ? `<li class="check-fail">${escapeHtml(latest.error)}</li>` : ""}
+      `;
+    }
+  }
+}
+
+$("btn-theme-toggle")?.addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(cur === "dark" ? "light" : "dark");
+});
+
+document.querySelectorAll(".session-tab[data-tab-mode]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const mode = tab.getAttribute("data-tab-mode");
+    if (!mode || mode === "workflow") {
+      if ($("chat-workflow")?.value) {
+        /* keep workflow */
+      }
+      return;
+    }
+    if ($("chat-mode")) $("chat-mode").value = mode;
+    chatMode = mode;
+    syncSessionTabs(mode);
+    renderAgentContext(agentContext);
+  });
+});
+
+document.querySelectorAll(".right-tab").forEach((tab) => {
+  tab.addEventListener("click", () =>
+    setRightTab(tab.getAttribute("data-right-tab")),
+  );
+});
+
+$("btn-right-toggle")?.addEventListener("click", () => toggleRightRail());
+$("btn-open-diff-right")?.addEventListener("click", () => {
+  if (lastDiffRunId) openDiffForRun(lastDiffRunId);
+});
+$("btn-explain-codebase")?.addEventListener("click", () => {
+  if ($("chat-mode")) {
+    $("chat-mode").value = "ask";
+    chatMode = "ask";
+  }
+  syncSessionTabs("ask");
+  $("prompt").value = "Explain how this project is structured and what the main modules do.";
+  autoGrowPrompt();
+  $("prompt").focus();
+});
+
+$("chat-mode")?.addEventListener("change", () => {
+  syncSessionTabs($("chat-mode").value);
+});
+$("chat-workflow")?.addEventListener("change", () => {
+  syncSessionTabs($("chat-workflow").value ? "workflow" : chatMode);
+});
+
 $("btn-persona-add")?.addEventListener("click", () => {
   if (!appSettings) return;
   if (!appSettings.personas) appSettings.personas = [];
@@ -2860,6 +3101,10 @@ $("btn-workflow-add")?.addEventListener("click", () => {
           {
             id: newLocalId("s"),
             personaId: p0,
+            agentId:
+              appSettings.personas?.find((p) => p.id === p0)?.agentId ||
+              appSettings.agents?.[0]?.id ||
+              "grok",
             job: "edit",
             label: "Edit",
             instructions: "",
@@ -2875,11 +3120,15 @@ $("btn-workflow-add")?.addEventListener("click", () => {
 });
 
 // Boot
+initTheme();
 showView("chat");
 showSettingsSection("general");
 setEmptyTimeline($("timeline"));
 renderRunSummary([], []);
 setLiveStage("Idle", "idle", null);
+setRightTab("files");
+syncSessionTabs(chatMode || "auto");
+updateStatusBar();
 
 // Restore last project path immediately (before settings API).
 setActiveFolder(readStoredFolder(), { persistLocal: false });
