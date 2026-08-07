@@ -229,7 +229,7 @@ ${user}
 ${board}
 
 Respond with:
-1) Clear prose plan for the user (goals, approach, risks).
+1) Clear prose plan for the user (goals, approach, risks) — write this for a human first.
 2) A JSON object (fenced code block preferred):
 {
   "goals": ["..."],
@@ -249,7 +249,8 @@ Respond with:
   "ticket_ops": []
 }
 
-Tickets should be small, ordered units for Execute mode (one ticket per run).
+Tickets should be small, ordered **implementation** units for Execute mode (one ticket per run).
+Prefer work that changes code/files. Do NOT create separate "verify" / "review" tickets — UniChat runs tests + second-agent review + gates after Execute.
 Use depends_on for ordering. yields = short user-facing deliverable.
 The board becomes draft until the human Approves.`;
 }

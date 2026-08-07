@@ -491,17 +491,28 @@ function setEmptyTimeline(root) {
     <div class="timeline-empty">
       <div class="empty-icon">✦</div>
       <h3>What would you like to do?</h3>
-      <p>Ask about the codebase or describe a change. UniChat will choose the safest path and keep edits isolated until you approve them.</p>
+      <p>Pick a mode above: <strong>Ask</strong> to understand, <strong>Plan</strong> for tickets, then <strong>Execute</strong> one ticket at a time. Edits stay isolated until you Apply.</p>
       <div class="empty-suggestions">
-        <button type="button" class="empty-suggestion" data-suggestion="Explain how this project is structured">Explain this codebase</button>
-        <button type="button" class="empty-suggestion" data-suggestion="Investigate a bug in ">Investigate a bug</button>
-        <button type="button" class="empty-suggestion" data-suggestion="Make a plan for ">Create a plan</button>
-        <button type="button" class="empty-suggestion" data-suggestion="Implement ">Make a change</button>
+        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Ask about codebase</button>
+        <button type="button" class="empty-suggestion" data-mode="plan" data-suggestion="Make a plan for ">Create a plan</button>
+        <button type="button" class="empty-suggestion" data-mode="execute" data-suggestion="">Execute next ticket</button>
+        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Investigate a bug in ">Investigate a bug</button>
       </div>
     </div>
   `;
   root.querySelectorAll("[data-suggestion]").forEach((button) => {
     button.addEventListener("click", () => {
+      const mode = button.dataset.mode;
+      if (mode) {
+        chatMode = normalizeMode(mode);
+        if ($("chat-mode")) $("chat-mode").value = chatMode;
+        syncSessionTabs(chatMode);
+      }
+      if (mode === "execute" && currentPlan?.tickets?.length) {
+        $("prompt").value = "Execute the next queued ticket from the board.";
+        sendPrompt({ mode: "execute" });
+        return;
+      }
       $("prompt").value = button.dataset.suggestion || "";
       autoGrowPrompt();
       $("prompt").focus();
@@ -744,7 +755,9 @@ async function loadSettingsIntoForm() {
     $("set-review-plan").checked = !!p.reviewPlanWithSecondAgent;
   if ($("opt-clarify")) $("opt-clarify").checked = !!p.clarifyFirst;
   if ($("opt-plan-review"))
-    $("opt-plan-review").checked = !!p.reviewPlanWithSecondAgent;
+    $("opt-plan-review").checked = p.reviewPlanWithSecondAgent !== false;
+  if ($("opt-ask-review"))
+    $("opt-ask-review").checked = !!p.reviewAskWithSecondAgent;
   if (!currentConversationId && $("chat-mode")) {
     $("chat-mode").value = normalizeMode(p.defaultMode || "auto");
     chatMode = $("chat-mode").value;
@@ -1280,7 +1293,7 @@ function fillWorkflowSelect() {
   const prev = sel.value;
   const wfs = appSettings?.workflows || [];
   sel.innerHTML =
-    `<option value="">Default pipeline</option>` +
+    `<option value="">Stock pipeline</option>` +
     wfs
       .map(
         (w) =>
@@ -1338,7 +1351,12 @@ function renderAgentContext(ctx) {
 
 function openTicketsModal() {
   const modal = $("tickets-modal");
-  if (!modal || !currentPlan?.tickets?.length) return;
+  if (!modal) return;
+  if (!currentPlan?.tickets?.length) {
+    $("status").textContent =
+      "No tickets yet — switch to Plan and create a board first";
+    return;
+  }
   modal.hidden = false;
   document.body.style.overflow = "hidden";
   // Scroll timeline so ongoing ticket is in view
@@ -1366,13 +1384,19 @@ function renderTicketBoard(plan) {
   updatePlanApprovalActions();
 
   if (!plan?.tickets?.length) {
-    if (btn) btn.hidden = true;
+    if (btn) {
+      btn.hidden = true;
+      btn.setAttribute("aria-disabled", "true");
+    }
     if (badge) badge.hidden = true;
     closeTicketsModal();
     return;
   }
 
-  if (btn) btn.hidden = false;
+  if (btn) {
+    btn.hidden = false;
+    btn.removeAttribute("aria-disabled");
+  }
   const counts = { queued: 0, in_progress: 0, review: 0, done: 0, blocked: 0 };
   for (const t of plan.tickets) {
     counts[t.status] = (counts[t.status] || 0) + 1;
@@ -1451,12 +1475,16 @@ function renderTicketBoard(plan) {
     }
   }
 
-  // Jira-style columns
+  // Kanban columns — collapse empty non-todo columns to reduce noise
   const statuses = ["queued", "in_progress", "review", "done", "blocked"];
   for (const st of statuses) {
     const ul = document.querySelector(`.ticket-list[data-status="${st}"]`);
+    const col = document.querySelector(`.tickets-col[data-col="${st}"]`);
     if (!ul) continue;
     const items = plan.tickets.filter((t) => t.status === st);
+    if (col) {
+      col.hidden = items.length === 0 && st !== "queued";
+    }
     ul.innerHTML = items
       .map((t) => {
         const active =
@@ -1469,7 +1497,7 @@ function renderTicketBoard(plan) {
           ${t.activity ? `<div class="ticket-activity">${escapeHtml(t.activity)}</div>` : ""}
           ${t.description && t.description !== t.title ? `<div class="ticket-activity">${escapeHtml(t.description.slice(0, 220))}</div>` : ""}
           ${t.yields ? `<div class="ticket-activity">Yields: ${escapeHtml(t.yields)}</div>` : ""}
-          <button type="button" class="ghost subtle" data-run-ticket="${escapeHtml(t.id)}">Run ticket</button>
+          <button type="button" class="ghost subtle" data-run-ticket="${escapeHtml(t.id)}">Execute ticket</button>
         </li>`;
       })
       .join("");
@@ -1862,12 +1890,15 @@ async function loadConversations() {
       listStatus = new Date(c.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" });
     }
     li.dataset.search = String(c.title || "").toLowerCase();
-    const modeHint = c.mode && c.mode !== "auto" ? c.mode : "";
+    const modeHint = normalizeMode(c.mode || "auto");
+    const modeLabel =
+      modeHint === "auto" ? "" : modeHint === "execute" ? "execute" : modeHint;
+    const shortTitle = String(c.title || "Conversation").slice(0, 72);
     li.innerHTML = `<div class="session-row">
       <span class="conversation-dot${dotClass}"></span>
       <div class="session-row-copy">
-        <div class="title">${escapeHtml(c.title)}</div>
-        <div class="conversation-meta">${escapeHtml(listStatus)}${modeHint ? ` · ${escapeHtml(modeHint)}` : ""}</div>
+        <div class="title" title="${escapeHtml(c.title || "")}">${escapeHtml(shortTitle)}</div>
+        <div class="conversation-meta">${escapeHtml(listStatus)}${modeLabel ? ` · ${escapeHtml(modeLabel)}` : ""}</div>
       </div>
     </div>`;
     li.onclick = () => {
@@ -2400,15 +2431,25 @@ function renderRunSummary(runs = [], events = []) {
     state.textContent = "Complete";
   }
 
+  const mode = normalizeMode(run.taskContext?.mode || chatMode || "auto");
   const editingDone = kinds.has("edit_done") || kinds.has("patch_bundle");
   const testDone = kinds.has("test_done") || (!run.testCommand && editingDone);
   const reviewDone = kinds.has("review_done") || outcome === "answered";
-  const steps = [
-    ["Understood", true],
-    ["Edited", editingDone],
-    [run.testCommand ? "Tested" : "Tests skipped", testDone],
-    ["Reviewed", reviewDone],
-  ];
+  let steps;
+  if (mode === "ask" || mode === "plan" || mode === "tickets") {
+    steps = [
+      ["Understood", true],
+      [mode === "plan" ? "Planned" : mode === "tickets" ? "Board updated" : "Answered", true],
+      [mode === "plan" ? "Tickets ready" : "Read-only", true],
+    ];
+  } else {
+    steps = [
+      ["Understood", true],
+      ["Edited", editingDone],
+      [run.testCommand ? "Tested" : "Tests skipped", testDone],
+      ["Reviewed", reviewDone],
+    ];
+  }
   $("run-summary-steps").innerHTML = steps
     .map(([label, done]) => `<span class="run-step ${done ? "done" : ""}">${escapeHtml(label)}</span>`)
     .join("");
@@ -2559,6 +2600,15 @@ async function consumeRunStream(res, root) {
         if ($("btn-stop")) $("btn-stop").disabled = true;
         $("status").textContent = statusForRun(msg.run);
         notifyForRun(msg.run);
+        hideLiveStageIdle();
+        // Refresh Checks + title from latest run
+        if (msg.run) {
+          refreshRightPanelFromRuns([msg.run]);
+          if ($("conv-title") && msg.run.prompt) {
+            $("conv-title").textContent = msg.run.prompt.slice(0, 100);
+          }
+          renderRunSummary([msg.run], processEvents);
+        }
         if (msg.run?.id) {
           lastDiffRunId = msg.run.id;
           if (msg.run.patchBundlePath || msg.run.checkpoint?.changeCount > 0) {
@@ -2800,24 +2850,59 @@ function hideLiveStageIdle() {
   const el = $("live-stage");
   if (!el) return;
   if (!running) {
+    // Hide pipeline chrome when idle — less “always in progress” noise
+    el.hidden = true;
     el.className = "live-stage idle";
     if ($("live-stage-label")) $("live-stage-label").textContent = "Idle";
+    if ($("live-stage-steps")) $("live-stage-steps").innerHTML = "";
   }
 }
 
 function stageFromEvent(ev) {
   const k = ev?.kind || "";
+  const mode = normalizeMode(ev?.payload?.mode || chatMode || "auto");
+  const ro = mode === "ask" || mode === "plan" || mode === "tickets";
   const map = {
-    isolated: ["Isolate", "working", "isolating"],
-    isolation_reused: ["Isolate (resume)", "working", "isolating"],
-    edit_start: ["Edit", "working", "editing"],
-    edit_done: ["Edit complete", "working", "editing"],
+    isolated: [
+      ro ? "Preparing workspace" : "Isolate",
+      "working",
+      "isolating",
+    ],
+    isolation_reused: [
+      ro ? "Reusing workspace" : "Isolate (resume)",
+      "working",
+      "isolating",
+    ],
+    edit_start: [
+      mode === "ask"
+        ? "Answering"
+        : mode === "plan"
+          ? "Planning"
+          : mode === "tickets"
+            ? "Updating board"
+            : "Edit",
+      "working",
+      "editing",
+    ],
+    edit_done: [
+      mode === "ask"
+        ? "Answer ready"
+        : mode === "plan"
+          ? "Plan drafted"
+          : "Edit complete",
+      "working",
+      "editing",
+    ],
     testing: ["Test", "working", "testing"],
-    review_start: ["Review", "working", "reviewing"],
+    review_start: [
+      mode === "ask" ? "Second opinion" : "Review",
+      "working",
+      "reviewing",
+    ],
     review_done: ["Review complete", "working", "reviewing"],
     handoff: ["Handoff", "working", "revising"],
     revising: ["Revise", "working", "revising"],
-    awaiting_approval: ["Apply ready", "wait", "awaiting_approval"],
+    awaiting_approval: ["Ready to apply", "wait", "awaiting_approval"],
     awaiting_permission: ["Permission", "wait", null],
     awaiting_more_cycles: ["Paused — continue?", "wait", null],
     apply_start: ["Apply", "working", "awaiting_approval"],
@@ -2828,24 +2913,24 @@ function stageFromEvent(ev) {
     quarantined: ["Quarantined", "error", null],
     clarify: ["Clarify", "wait", null],
     plan_ready: ["Plan ready", "done", null],
-    plan_review_start: ["Review plan", "working", "reviewing"],
+    plan_review_start: ["Second agent · plan", "working", "reviewing"],
     plan_review_done: ["Plan review done", "working", "reviewing"],
-    ticket_progress: ["Ticket", "working", "editing"],
+    ticket_progress: ["Board", "working", "editing"],
     workflow_start: ["Workflow", "working", null],
     workflow_step: [
       ev?.payload?.missionLabel
-        ? `Mission · ${ev.payload.missionLabel}`
+        ? `Step · ${ev.payload.missionLabel}`
         : ev?.summary || "Workflow step",
       "working",
       null,
     ],
     mission_stage: [
-      ev?.summary || `Mission · ${ev?.payload?.missionStage || ""}`,
+      ev?.summary || `Stage · ${ev?.payload?.missionStage || ""}`,
       "working",
       null,
     ],
-    synthesis: ["Synthesis", "done", null],
-    evidence: ["Evidence report", "done", null],
+    synthesis: ["Summary", "done", null],
+    evidence: ["Evidence", "done", null],
     gates: [
       String(ev?.summary || "").toLowerCase().includes("fail")
         ? "Gates failed"
@@ -2857,6 +2942,10 @@ function stageFromEvent(ev) {
     ],
   };
   if (map[k]) return map[k];
+  // Prefer short verb from payload over raw "Grok editing" noise
+  if (ev?.payload?.verb && ev?.payload?.agentName) {
+    return [`${ev.payload.agentName} · ${ev.payload.verb}`, "working", "editing"];
+  }
   if (ev?.summary) return [ev.summary, "working", null];
   return null;
 }
@@ -3200,7 +3289,11 @@ async function openEvidenceReport(runId) {
   if (!runId) return;
   try {
     const res = await api(`/api/runs/${runId}/report`);
-    const report = res.report || res;
+    const data = await res.json();
+    const report = data.report || data;
+    if (!report || (typeof report === "object" && !Object.keys(report).length)) {
+      throw new Error("Empty evidence report");
+    }
     const pre = document.createElement("pre");
     pre.className = "evidence-modal-body";
     pre.textContent = JSON.stringify(report, null, 2);
@@ -3328,7 +3421,7 @@ showView("chat");
 showSettingsSection("general");
 setEmptyTimeline($("timeline"));
 renderRunSummary([], []);
-setLiveStage("Idle", "idle", null);
+hideLiveStageIdle();
 setRightTab("files");
 syncSessionTabs(chatMode || "auto");
 updateStatusBar();

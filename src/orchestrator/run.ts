@@ -843,10 +843,24 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           );
         }
 
+        const startVerb =
+          runMode === "ask"
+            ? "answering"
+            : runMode === "plan"
+              ? "planning"
+              : runMode === "tickets"
+                ? "updating board"
+                : "editing";
         emit(
           "edit_start",
           "orchestrator",
-          `Round ${round}: ${primary.name} editing`,
+          `Round ${round}: ${primary.name} ${startVerb}`,
+          {
+            mode: runMode,
+            verb: startVerb,
+            agentName: primary.name,
+            chatVisible: false,
+          },
         );
 
         let editResult: { text: string; stopReason?: string };
@@ -1106,10 +1120,11 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             reviewStatus: askFindings.length ? "needs_attention" : "aligned",
             reviewSummary: askReviewSummary,
           });
+          // Chat shows agent prose first; synthesis stays in run card / evidence
           emitFinalReply(
             emit,
             primary,
-            synthesis.markdown || editResult.text,
+            editResult.text,
             {
               status: "aligned",
               summary: askReviewSummary,
@@ -1166,7 +1181,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           emitFinalReply(
             emit,
             primary,
-            te.synthesis.markdown || editResult.text,
+            editResult.text,
             {
               status: "aligned",
               summary: "Tickets mode complete",
@@ -1304,10 +1319,11 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             reviewStatus: plan.reviewNotes ? "needs_attention" : "aligned",
             reviewSummary: plan.reviewNotes || "Plan mode complete",
           });
+          // Chat: plan prose for the human; board is authoritative via plan_ready
           emitFinalReply(
             emit,
             primary,
-            planEvidence.synthesis.markdown || editResult.text,
+            editResult.text,
             {
               status: "aligned",
               summary: "Plan mode complete",
@@ -1785,15 +1801,17 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             ),
           });
 
+          // Prefer agent prose in chat; synthesis card is separate (run summary / evidence)
           emitFinalReply(
             emit,
             primary,
-            synthesis.markdown || replyText,
+            replyText,
             review,
             round,
             finalBundle.resultTreeId,
             finalBundle.entries.length,
             outcome,
+            { synthesis, evidencePath },
           );
           setCheckpoint({
             stage: "c7_outcome",

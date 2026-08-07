@@ -714,8 +714,12 @@ export async function startServer(opts: {
         mode: body.mode ?? settings.pipeline.defaultMode ?? "auto",
       });
       conversationId = conv.id;
-    } else if (body.mode) {
-      store.updateConversationMeta(conversationId, { mode: body.mode });
+    } else {
+      // Keep session title / mode in sync with the latest user intent
+      store.updateConversationMeta(conversationId, {
+        ...(body.mode ? { mode: body.mode } : {}),
+        title: body.prompt.slice(0, 80),
+      });
     }
 
     // Slash commands — never start a full pipeline (except /continue)

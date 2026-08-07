@@ -932,8 +932,8 @@ export async function executeWorkflowRun(
           evidencePath,
           report: evidence,
         });
-        emit("final_reply", "system", truncate(synthesis.markdown, 400), {
-          fullText: synthesis.markdown,
+        emit("final_reply", "system", truncate(lastText || synthesis.markdown, 400), {
+          fullText: lastText || synthesis.markdown,
           chatVisible: true,
           outcome: "failed",
           synthesis,
@@ -1046,8 +1046,8 @@ export async function executeWorkflowRun(
           evidencePath,
         },
       );
-      emit("final_reply", "system", truncate(synthesis.markdown, 400), {
-        fullText: synthesis.markdown,
+      emit("final_reply", "system", truncate(lastText || synthesis.markdown, 400), {
+        fullText: lastText || synthesis.markdown,
         chatVisible: true,
         outcome: "changes_ready",
         changeCount,
@@ -1175,7 +1175,7 @@ export async function executeWorkflowRun(
       report: evidence,
     });
     emit("final_reply", "system", truncate(synthesis.markdown, 400), {
-      fullText: synthesis.markdown,
+      fullText: lastText || synthesis.markdown,
       chatVisible: true,
       outcome: "answered",
       plan: finalPlan,

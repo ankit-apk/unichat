@@ -125,10 +125,10 @@
           <button type="button" class="session-tab" data-tab-mode="plan" role="tab" title="Prose + tickets (draft)">
             <span class="tab-dot tab-dot-plan"></span> Plan
           </button>
-          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Edit the board">
-            <span class="tab-dot tab-dot-tickets"></span> Tickets
+          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Refine the ticket board (agent)">
+            <span class="tab-dot tab-dot-tickets"></span> Board edit
           </button>
-          <button type="button" class="session-tab" data-tab-mode="execute" role="tab" title="Implement a ticket in isolation">
+          <button type="button" class="session-tab" data-tab-mode="execute" role="tab" title="Implement one ticket in isolation">
             <span class="tab-dot tab-dot-change"></span> Execute
           </button>
           <button type="button" class="session-tab" id="tab-workflow" data-tab-mode="workflow" role="tab" hidden>
@@ -205,8 +205,9 @@
               <textarea id="prompt" rows="2" placeholder="type a message…"></textarea>
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
-                  <label class="mode-label">
-                    <select id="chat-mode" title="Mode spine">
+                  <!-- Mode is set via top tabs; keep select for sync/a11y but visually secondary -->
+                  <label class="mode-label mode-label-hidden" aria-hidden="true">
+                    <select id="chat-mode" title="Mode" tabindex="-1">
                       <option value="auto">Auto</option>
                       <option value="ask">Ask</option>
                       <option value="plan">Plan</option>
@@ -214,22 +215,22 @@
                       <option value="execute">Execute</option>
                     </select>
                   </label>
-                  <label class="mode-label" title="Custom workflow">
+                  <label class="mode-label" title="Optional custom multi-agent recipe">
                     <select id="chat-workflow">
-                      <option value="">Default pipeline</option>
+                      <option value="">Stock pipeline</option>
                     </select>
                   </label>
-                  <label class="check-row compact-check" title="Clarify first">
+                  <label class="check-row compact-check" title="Ask clarifying questions first">
                     <input id="opt-clarify" type="checkbox" />
                     <span>Clarify</span>
                   </label>
-                  <label class="check-row compact-check" title="Second harness reviews Plan">
+                  <label class="check-row compact-check" title="Second agent reviews the plan">
                     <input id="opt-plan-review" type="checkbox" checked />
-                    <span>2nd harness</span>
+                    <span>Plan review</span>
                   </label>
-                  <label class="check-row compact-check" title="Second harness reviews Ask answers">
+                  <label class="check-row compact-check" title="Second agent reviews Ask answers">
                     <input id="opt-ask-review" type="checkbox" />
-                    <span>Review ask</span>
+                    <span>Answer review</span>
                   </label>
                 </div>
                 <div class="composer-toolbar-right">
@@ -241,7 +242,7 @@
                 </div>
               </div>
             </div>
-            <p class="isolation-note">Ask → Plan → Approve → Execute · isolated until Apply · ticket board is shared</p>
+            <p class="isolation-note">Ask → Plan → Approve → Execute · nothing lands until Apply</p>
           </footer>
         </div>
       </div>
@@ -457,7 +458,7 @@
     <div class="tickets-modal-panel tickets-modal-spacious" role="dialog" aria-modal="true" aria-labelledby="tickets-modal-title">
       <header class="tickets-modal-header">
         <div>
-          <h2 id="tickets-modal-title">Plan tickets</h2>
+          <h2 id="tickets-modal-title">Ticket board</h2>
           <p id="ticket-board-summary" class="muted tickets-modal-sub"></p>
         </div>
         <div class="tickets-modal-actions">
@@ -479,7 +480,7 @@
       <section class="tickets-board-body" id="tickets-view-board">
         <div class="tickets-columns-head">
           <span>Board</span>
-          <span class="muted" id="tickets-board-hint">Click a ticket to implement</span>
+          <span class="muted" id="tickets-board-hint">Execute a ticket · work stays isolated until Apply</span>
         </div>
         <div id="tickets-columns" class="tickets-columns tickets-columns-roomy">
           <div class="tickets-col" data-col="queued"><h3>To do</h3><ul class="ticket-list" data-status="queued"></ul></div>

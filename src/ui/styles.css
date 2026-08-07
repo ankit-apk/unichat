@@ -827,6 +827,40 @@ html[data-theme="light"] .settings-nav.active {
   display: inline-flex;
 }
 
+/* Mode select kept for sync only — tabs are primary control */
+.mode-label-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Project path: show end of path when long */
+#chat-folder {
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+
+/* Live stage: only show while a run is active */
+.live-stage.idle[hidden],
+.live-stage[hidden] {
+  display: none !important;
+}
+
+/* File tree empty state */
+.file-tree .empty-hint,
+#file-tree.muted {
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
 .header-meta-actions,
 .actions {
   display: flex;

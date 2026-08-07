@@ -5,6 +5,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### UX friction fix pass
+
+- Evidence report modal parses JSON correctly (no more empty `{}`)
+- Ask/Plan/Tickets chat shows agent prose first; synthesis stays in run card / Checks
+- Mode-aware stage labels (Answering / Planning, not “editing” for Ask)
+- Idle pipeline strip hidden; Board button no-ops with a clear message when empty
+- Empty state CTAs: Ask / Plan / Execute (not “Make a change”)
+- Composer: tabs primary, plain “Plan review” / “Answer review” labels
+- Session list short titles + normalized mode; conversation title follows latest prompt
+- Kanban collapses empty columns; Execute ticket copy; plan prompt avoids verify-only tickets
+
 ### Mode spine (Ask → Plan → Tickets → Execute)
 
 - Product modes: Auto, Ask, Plan, Tickets, Execute (+ Workflow); legacy change/implement → Execute

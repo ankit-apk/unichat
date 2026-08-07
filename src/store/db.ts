@@ -171,7 +171,11 @@ export class UniChatStore {
 
   updateConversationMeta(
     id: string,
-    patch: { mode?: ConversationMode; plan?: ConversationPlan | null },
+    patch: {
+      mode?: ConversationMode;
+      plan?: ConversationPlan | null;
+      title?: string;
+    },
   ): void {
     const cur = this.getConversation(id);
     if (!cur) return;
@@ -182,11 +186,16 @@ export class UniChatStore {
         : patch.plan !== undefined
           ? patch.plan
           : cur.plan ?? null;
+    const title =
+      patch.title !== undefined && patch.title.trim()
+        ? patch.title.trim().slice(0, 120)
+        : cur.title;
     this.db
       .prepare(
-        `UPDATE conversations SET mode=?, plan_json=?, updated_at=? WHERE id=?`,
+        `UPDATE conversations SET title=?, mode=?, plan_json=?, updated_at=? WHERE id=?`,
       )
       .run(
+        title,
         mode,
         plan ? JSON.stringify(plan) : null,
         new Date().toISOString(),
