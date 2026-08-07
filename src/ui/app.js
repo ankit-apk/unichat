@@ -14,6 +14,8 @@ let currentDiff = null;
 let selectedDiffPath = null;
 let currentPlan = null;
 let chatMode = "auto";
+/** @type {"draft"|"approved"|"changes_requested"|null} */
+let planApprovalStatus = null;
 let planRunIds = new Set();
 /** In-flight run id for Stop. */
 let activeRunId = null;
@@ -116,6 +118,7 @@ const PIPELINE_KINDS = new Set([
   "awaiting_more_cycles",
   "more_cycles_approved",
   "plan_ready",
+  "plan_approval",
   "ticket_progress",
   "mode",
   "awaiting_approval",
@@ -1291,10 +1294,10 @@ function fillWorkflowSelect() {
 }
 
 function normalizeMode(m) {
-  if (m === "full") return "change";
-  if (m === "fast") return "change";
-  if (m === "implement") return "change";
-  if (["auto", "ask", "change", "plan"].includes(m)) return m;
+  if (m === "full" || m === "fast" || m === "change" || m === "implement")
+    return "execute";
+  if (["auto", "ask", "plan", "tickets", "execute", "workflow"].includes(m))
+    return m;
   return "auto";
 }
 
@@ -1316,14 +1319,19 @@ function renderAgentContext(ctx) {
       `<span class="ctx-chip editor" title="${escapeHtml(c.editor.command || "")}">editor: ${escapeHtml(c.editor.name)}${c.editor.model ? " · " + escapeHtml(String(c.editor.model)) : ""}${c.editor.thinking ? " · think:" + escapeHtml(String(c.editor.thinking)) : ""}</span>`,
     );
   }
-  if (c.reviewer && (mode === "change" || mode === "auto" || mode === "full")) {
+  const m = normalizeMode(mode);
+  if (c.reviewer && (m === "execute" || m === "auto" || m === "plan")) {
     chips.push(
-      `<span class="ctx-chip reviewer" title="${escapeHtml(c.reviewer.command || "")}">reviewer: ${escapeHtml(c.reviewer.name)}${c.reviewer.model ? " · " + escapeHtml(String(c.reviewer.model)) : ""}${c.reviewer.thinking ? " · think:" + escapeHtml(String(c.reviewer.thinking)) : ""}</span>`,
+      `<span class="ctx-chip reviewer" title="${escapeHtml(c.reviewer.command || "")}">2nd: ${escapeHtml(c.reviewer.name)}${c.reviewer.model ? " · " + escapeHtml(String(c.reviewer.model)) : ""}${c.reviewer.thinking ? " · think:" + escapeHtml(String(c.reviewer.thinking)) : ""}</span>`,
     );
-  } else if (mode === "ask") {
+  } else if (m === "ask") {
     chips.push(`<span class="ctx-chip">ask · read-only</span>`);
-  } else if (mode === "plan") {
-    chips.push(`<span class="ctx-chip">plan · read-only</span>`);
+  } else if (m === "plan") {
+    chips.push(`<span class="ctx-chip">plan · draft board</span>`);
+  } else if (m === "tickets") {
+    chips.push(`<span class="ctx-chip">tickets · board edit</span>`);
+  } else if (m === "execute") {
+    chips.push(`<span class="ctx-chip">execute · isolated</span>`);
   }
   el.innerHTML = chips.join("");
 }
@@ -1348,11 +1356,14 @@ function closeTicketsModal() {
 
 function renderTicketBoard(plan) {
   currentPlan = plan || null;
+  planApprovalStatus = plan?.approvalStatus || (plan?.tickets?.length ? "draft" : null);
   const btn = $("btn-tickets");
   const badge = $("tickets-badge");
   const summary = $("ticket-board-summary");
   const timeline = $("tickets-timeline");
   const nowLine = $("tickets-now-line");
+
+  updatePlanApprovalActions();
 
   if (!plan?.tickets?.length) {
     if (btn) btn.hidden = true;
@@ -1377,7 +1388,8 @@ function renderTicketBoard(plan) {
     badge.title = `${open} open · ${counts.done || 0} done`;
   }
   if (summary) {
-    summary.textContent = `${plan.tickets.length} tickets · ${counts.done || 0} done · ${counts.in_progress || 0} in progress · ${counts.queued || 0} to do · ${counts.review || 0} review · ${counts.blocked || 0} blocked`;
+    const ap = plan.approvalStatus || "draft";
+    summary.textContent = `${plan.tickets.length} tickets · ${ap} · ${counts.done || 0} done · ${counts.in_progress || 0} in progress · ${counts.queued || 0} to do · ${counts.review || 0} review · ${counts.blocked || 0} blocked`;
   }
 
   // Timeline: first → last in plan order
@@ -1469,13 +1481,67 @@ function renderTicketBoard(plan) {
   document.querySelectorAll("[data-run-ticket]").forEach((btn) => {
     btn.addEventListener("click", () => {
       closeTicketsModal();
-      chatMode = "implement";
+      chatMode = "execute";
+      if ($("chat-mode")) $("chat-mode").value = "execute";
+      syncSessionTabs("execute");
       renderAgentContext(agentContext);
       const id = btn.getAttribute("data-run-ticket");
-      $("prompt").value = `Implement ticket ${id}`;
-      sendPrompt({ ticketId: id, mode: "implement" });
+      $("prompt").value = `Execute ticket ${id}`;
+      sendPrompt({ ticketId: id, mode: "execute" });
     });
   });
+}
+
+function updatePlanApprovalActions() {
+  const draft =
+    currentPlan?.tickets?.length &&
+    (currentPlan.approvalStatus || "draft") !== "approved";
+  const approved =
+    currentPlan?.tickets?.length && currentPlan.approvalStatus === "approved";
+  const showApprove = Boolean(draft);
+  const showExec = Boolean(currentPlan?.tickets?.length);
+  for (const id of ["btn-approve-plan", "btn-request-plan-changes"]) {
+    const el = $(id);
+    if (el) el.hidden = !showApprove;
+  }
+  const ex = $("btn-execute-next");
+  if (ex) ex.hidden = !showExec;
+  const modalAp = $("btn-approve-plan-modal");
+  if (modalAp) {
+    modalAp.hidden = !showApprove;
+    modalAp.textContent = approved ? "Approved ✓" : "Approve plan";
+    modalAp.disabled = Boolean(approved);
+  }
+}
+
+async function approvePlan(action = "approve") {
+  if (!currentConversationId) {
+    $("status").textContent = "No conversation yet — run Plan first";
+    return;
+  }
+  try {
+    const res = await api(`/api/conversations/${currentConversationId}/plan/approve`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    renderTicketBoard(data.plan || data.conversation?.plan);
+    if ($("run-summary-title") && action === "approve") {
+      $("run-summary").hidden = false;
+      $("run-summary-title").textContent = "Plan approved";
+      $("run-summary-subtitle").textContent =
+        "Execute next ticket — work stays isolated until Apply";
+    }
+    $("status").textContent =
+      action === "approve"
+        ? "Plan approved — ready for Execute"
+        : action === "request_changes"
+          ? "Changes requested — iterate in Plan"
+          : "Plan set to draft";
+  } catch (e) {
+    $("status").textContent = e.message || String(e);
+  }
 }
 
 function renderTicketsTree(plan) {
@@ -2024,11 +2090,27 @@ $("btn-explain-diff")?.addEventListener("click", () => {
 });
 $("btn-implement-next")?.addEventListener("click", () => {
   closeTicketsModal();
-  // Implementation is an action, not a sticky global mode
-  chatMode = "implement";
+  chatMode = "execute";
+  if ($("chat-mode")) $("chat-mode").value = "execute";
+  syncSessionTabs("execute");
   renderAgentContext(agentContext);
-  $("prompt").value = "Continue implementing the next plan ticket.";
-  sendPrompt({ mode: "implement" });
+  $("prompt").value = "Execute the next queued ticket from the board.";
+  sendPrompt({ mode: "execute" });
+});
+
+$("btn-approve-plan")?.addEventListener("click", () => approvePlan("approve"));
+$("btn-request-plan-changes")?.addEventListener("click", () =>
+  approvePlan("request_changes"),
+);
+$("btn-approve-plan-modal")?.addEventListener("click", () =>
+  approvePlan("approve"),
+);
+$("btn-execute-next")?.addEventListener("click", () => {
+  chatMode = "execute";
+  if ($("chat-mode")) $("chat-mode").value = "execute";
+  syncSessionTabs("execute");
+  $("prompt").value = "Execute the next queued ticket from the board.";
+  sendPrompt({ mode: "execute" });
 });
 
 $("btn-tickets")?.addEventListener("click", () => openTicketsModal());
@@ -2128,12 +2210,16 @@ async function sendPrompt(extra = {}) {
         ),
         reviewPlanWithSecondAgent: !!(
           $("opt-plan-review")?.checked ??
-          appSettings?.pipeline?.reviewPlanWithSecondAgent
+          appSettings?.pipeline?.reviewPlanWithSecondAgent !== false
+        ),
+        reviewAskWithSecondAgent: !!(
+          $("opt-ask-review")?.checked ??
+          appSettings?.pipeline?.reviewAskWithSecondAgent
         ),
         workflowId: $("chat-workflow")?.value || undefined,
         mode: $("chat-workflow")?.value
           ? "workflow"
-          : extra.mode || chatMode,
+          : normalizeMode(extra.mode || chatMode),
       }),
     });
 
@@ -2238,11 +2324,23 @@ function renderRunSummary(runs = [], events = []) {
   state.className = "conversation-state";
   state.hidden = false;
 
-  if (run.taskContext?.mode === "plan" && currentPlan?.tickets?.length) {
+  if (
+    (run.taskContext?.mode === "plan" ||
+      run.taskContext?.mode === "tickets") &&
+    currentPlan?.tickets?.length
+  ) {
     const open = currentPlan.tickets.filter((ticket) => ticket.status !== "done").length;
-    title.textContent = `Plan ready · ${currentPlan.tickets.length} ${currentPlan.tickets.length === 1 ? "task" : "tasks"}`;
-    subtitle.textContent = `${open} remaining · Review the plan, then start implementation`;
-    state.textContent = "Plan ready";
+    const ap = currentPlan.approvalStatus || "draft";
+    title.textContent =
+      ap === "approved"
+        ? `Plan approved · ${currentPlan.tickets.length} ticket(s)`
+        : `Plan draft · ${currentPlan.tickets.length} ticket(s)`;
+    subtitle.textContent =
+      ap === "approved"
+        ? `${open} remaining · Execute next ticket`
+        : `${open} open · Approve plan, then Execute`;
+    state.textContent = ap === "approved" ? "Approved" : "Draft";
+    updatePlanApprovalActions();
   } else if (outcome === "changes_ready" || run.state === "awaiting_approval") {
     title.textContent = `${changeCount || "Workspace"} ${changeCount === 1 ? "change" : "changes"} ready`;
     subtitle.textContent = "Reviewed in isolation · Your project is unchanged";

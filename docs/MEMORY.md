@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-07** (production 0.2: strategy, synthesis, evidence, stock gates on workflow)
+Last updated: **2026-08-07** (UX mode spine: Ask → Plan → Tickets → Execute + ticket bus)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 

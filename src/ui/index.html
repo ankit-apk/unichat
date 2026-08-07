@@ -115,18 +115,21 @@
     <!-- CENTER: agent tabs + chat -->
     <main id="view-chat" class="view chat-view center-stage">
       <header class="top chat-header session-tabs-bar">
-        <div class="session-tabs" id="session-tabs" role="tablist" aria-label="Agent sessions">
-          <button type="button" class="session-tab active" data-tab-mode="auto" role="tab">
+        <div class="session-tabs" id="session-tabs" role="tablist" aria-label="Mode spine">
+          <button type="button" class="session-tab active" data-tab-mode="auto" role="tab" title="Route for you">
             <span class="tab-dot tab-dot-auto"></span> Auto
           </button>
-          <button type="button" class="session-tab" data-tab-mode="ask" role="tab">
+          <button type="button" class="session-tab" data-tab-mode="ask" role="tab" title="Read-only Q&A">
             <span class="tab-dot tab-dot-ask"></span> Ask
           </button>
-          <button type="button" class="session-tab" data-tab-mode="change" role="tab">
-            <span class="tab-dot tab-dot-change"></span> Change
-          </button>
-          <button type="button" class="session-tab" data-tab-mode="plan" role="tab">
+          <button type="button" class="session-tab" data-tab-mode="plan" role="tab" title="Prose + tickets (draft)">
             <span class="tab-dot tab-dot-plan"></span> Plan
+          </button>
+          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Edit the board">
+            <span class="tab-dot tab-dot-tickets"></span> Tickets
+          </button>
+          <button type="button" class="session-tab" data-tab-mode="execute" role="tab" title="Implement a ticket in isolation">
+            <span class="tab-dot tab-dot-change"></span> Execute
           </button>
           <button type="button" class="session-tab" id="tab-workflow" data-tab-mode="workflow" role="tab" hidden>
             <span class="tab-dot tab-dot-wf"></span> Workflow
@@ -135,7 +138,7 @@
         <div class="header-meta-actions">
           <span id="conversation-state" class="conversation-state" hidden></span>
           <button id="btn-tickets" class="pill-btn tickets-btn" type="button" hidden>
-            Plan <span id="tickets-badge" class="tickets-badge" hidden>0</span>
+            Board <span id="tickets-badge" class="tickets-badge" hidden>0</span>
           </button>
           <button type="button" class="pill-btn" id="btn-right-toggle" title="Toggle files panel">Files</button>
           <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">↻</button>
@@ -177,6 +180,9 @@
             </div>
             <div id="run-summary-steps" class="run-summary-steps"></div>
             <div class="run-summary-actions">
+              <button id="btn-approve-plan" class="primary" type="button" hidden>Approve plan</button>
+              <button id="btn-request-plan-changes" class="secondary" type="button" hidden>Request changes</button>
+              <button id="btn-execute-next" class="primary" type="button" hidden>Execute next ticket</button>
               <button id="btn-diff" class="secondary" type="button" disabled>Review changes</button>
               <button id="btn-apply" class="primary" type="button" disabled>Apply to project</button>
               <button id="btn-force-apply" class="ghost" type="button" disabled title="Overwrite drifted paths">Force apply</button>
@@ -200,11 +206,12 @@
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
                   <label class="mode-label">
-                    <select id="chat-mode" title="Intent">
+                    <select id="chat-mode" title="Mode spine">
                       <option value="auto">Auto</option>
-                      <option value="ask">Ask only</option>
-                      <option value="change">Make a change</option>
-                      <option value="plan">Create a plan</option>
+                      <option value="ask">Ask</option>
+                      <option value="plan">Plan</option>
+                      <option value="tickets">Tickets</option>
+                      <option value="execute">Execute</option>
                     </select>
                   </label>
                   <label class="mode-label" title="Custom workflow">
@@ -216,9 +223,13 @@
                     <input id="opt-clarify" type="checkbox" />
                     <span>Clarify</span>
                   </label>
-                  <label class="check-row compact-check" title="Review plan">
-                    <input id="opt-plan-review" type="checkbox" />
-                    <span>Review plan</span>
+                  <label class="check-row compact-check" title="Second harness reviews Plan">
+                    <input id="opt-plan-review" type="checkbox" checked />
+                    <span>2nd harness</span>
+                  </label>
+                  <label class="check-row compact-check" title="Second harness reviews Ask answers">
+                    <input id="opt-ask-review" type="checkbox" />
+                    <span>Review ask</span>
                   </label>
                 </div>
                 <div class="composer-toolbar-right">
@@ -230,7 +241,7 @@
                 </div>
               </div>
             </div>
-            <p class="isolation-note">Isolated until you review and apply · parallel agents · keyboard-first</p>
+            <p class="isolation-note">Ask → Plan → Approve → Execute · isolated until Apply · ticket board is shared</p>
           </footer>
         </div>
       </div>
@@ -454,7 +465,8 @@
             <button type="button" class="tickets-tab active" data-tickets-view="board" role="tab">Board</button>
             <button type="button" class="tickets-tab" data-tickets-view="tree" role="tab">Roadmap</button>
           </div>
-          <button type="button" class="primary" id="btn-implement-next">Implement next</button>
+          <button type="button" class="primary" id="btn-approve-plan-modal">Approve plan</button>
+          <button type="button" class="primary" id="btn-implement-next">Execute next</button>
           <button type="button" class="ghost" id="btn-close-tickets">Close</button>
         </div>
       </header>

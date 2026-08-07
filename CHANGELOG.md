@@ -5,6 +5,15 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Mode spine (Ask → Plan → Tickets → Execute)
+
+- Product modes: Auto, Ask, Plan, Tickets, Execute (+ Workflow); legacy change/implement → Execute
+- Shared ticket bus (`ticket_ops`) with per-mode mutation policy
+- Plan approval API + UI (Approve / Request changes / Execute next)
+- Optional second harness on Ask; Plan review default on
+- Ad-hoc Execute creates a single auto-approved ticket when no board exists
+- Docs: `docs/UX.md`
+
 ### Production 0.2 (control plane)
 
 - Strategy doc: `docs/STRATEGY.md` (north star, freeze list, competitive map)

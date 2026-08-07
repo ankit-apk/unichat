@@ -153,18 +153,25 @@ export interface AgentProfile {
 }
 
 /**
- * User-facing intent modes (stabilization).
- * Legacy: full→change, fast→change (skipReview), plan→plan action, implement→change+ticket
+ * User-facing mode spine: Ask → Plan → Tickets → Execute (+ Workflow).
+ * Legacy aliases still accepted: change/implement/full/fast → execute.
  */
 export type ConversationMode =
   | "auto"
   | "ask"
-  | "change"
   | "plan"
-  | "implement"
+  | "tickets"
+  | "execute"
   | "workflow"
+  /** @deprecated use execute */
+  | "change"
+  /** @deprecated use execute */
+  | "implement"
   | "full"
   | "fast";
+
+/** Plan board lifecycle for human approve step. */
+export type PlanApprovalStatus = "draft" | "approved" | "changes_requested";
 
 /** Accurate run outcome for UX (not overloaded "completed"). */
 export type RunOutcome =
@@ -208,11 +215,14 @@ export interface ConversationPlan {
   rawText: string;
   createdAt: string;
   updatedAt: string;
-  /** Ticket currently being implemented (implement mode). */
+  /** Ticket currently being implemented (execute mode). */
   activeTicketId?: string;
   /** Optional second-agent critique of the plan (when reviewPlan enabled). */
   reviewNotes?: string;
   reviewFindings?: Finding[];
+  /** Human approve gate before Execute (default draft). */
+  approvalStatus?: PlanApprovalStatus;
+  approvedAt?: string;
 }
 
 export interface PipelineSettings {
@@ -225,7 +235,7 @@ export interface PipelineSettings {
   defaultFolder: string;
   /** Default conversation mode for new chats. */
   defaultMode: ConversationMode;
-  /** When true, Change mode skips second-agent review (was "Fast"). */
+  /** When true, Execute skips second-agent concrete review (advanced). */
   skipReviewDefault?: boolean;
   /**
    * When true, agent permission prompts are auto-allowed ("Do not ask permissions").
@@ -235,12 +245,19 @@ export interface PipelineSettings {
   /** Play short notification tones on terminal run states. */
   notificationSounds?: boolean;
   /**
-   * When true, ambiguous Change/Plan/Auto requests ask clarifying questions
+   * When true, ambiguous Execute/Plan requests ask clarifying questions
    * before editing (unless the prompt already includes clarifications).
    */
   clarifyFirst?: boolean;
   /** When true, Plan mode runs a second-agent RO critique after the plan. */
   reviewPlanWithSecondAgent?: boolean;
+  /** When true, Ask mode runs a second-agent RO critique of the answer. */
+  reviewAskWithSecondAgent?: boolean;
+  /**
+   * Master toggle: use second harness for plan/ask review and execute review
+   * (unless skipReviewDefault). Default true when reviewer agent is set.
+   */
+  useSecondHarness?: boolean;
   /** Optional default custom workflow id for composer. */
   defaultWorkflowId?: string | null;
 }

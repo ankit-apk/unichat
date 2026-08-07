@@ -36,6 +36,8 @@ import { decideReviewHandoff, isTransientAgentError } from "./handoff.js";
 import { getSessionPool } from "./session_pool.js";
 import { BlobStore } from "../workspace/blobs.js";
 import {
+  askPromptWithBoard,
+  askReviewPrompt,
   clarifyPrompt,
   implementTicketPrompt,
   markTicket,
@@ -43,7 +45,21 @@ import {
   parsePlanFromText,
   planPrompt,
   planReviewPrompt,
+  ticketsModePrompt,
+  withTicketAwareness,
 } from "./plan.js";
+import {
+  describeModeForTimeline,
+  inferSpineMode,
+  isReadOnlyMode,
+  normalizeConversationMode,
+  planIsApproved,
+  ticketPolicyForMode,
+} from "./modes.js";
+import {
+  adHocTicketPlan,
+  applyTicketOps,
+} from "./ticket_ops.js";
 import {
   baselinePathForWorkDir,
   loadBaselineInventory,
@@ -135,16 +151,18 @@ export interface RunOptions {
   autoApprovePermissions?: boolean;
   editorAgent?: AgentConfig;
   reviewerAgent?: AgentConfig | null;
-  /** auto | ask | change | plan | implement (+ legacy full/fast) */
+  /** auto | ask | plan | tickets | execute | workflow (+ legacy change/implement/full/fast) */
   mode?: ConversationMode;
   /** Skip second-agent review (advanced; was "fast") */
   skipReview?: boolean;
-  /** When mode=implement, optional specific ticket id. */
+  /** When mode=execute, optional specific ticket id. */
   ticketId?: string;
   /** Ask clarifying questions before edit/plan when request is ambiguous. */
   clarifyFirst?: boolean;
   /** After plan draft, run second agent RO critique. */
   reviewPlanWithSecondAgent?: boolean;
+  /** After ask answer, run second agent RO critique. */
+  reviewAskWithSecondAgent?: boolean;
   /** Skip live agents — for offline unit tests */
   dryRun?: boolean;
   /** Force new ACP sessions (e.g. after /reset already cleared pool). */
@@ -260,22 +278,22 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
   try {
     // --- Agents ---
     const settingsEarly = loadSettings(opts.dataRoot);
-    let runMode: ConversationMode =
+    let runMode: ConversationMode = normalizeConversationMode(
       opts.mode ||
-      opts.store.getConversation(opts.conversationId)?.mode ||
-      settingsEarly.pipeline.defaultMode ||
-      "auto";
-    // Normalize legacy modes
-    if (runMode === "full") runMode = "change";
-    if (runMode === "fast") {
-      runMode = "change";
+        opts.store.getConversation(opts.conversationId)?.mode ||
+        settingsEarly.pipeline.defaultMode ||
+        "auto",
+    );
+    // Fast path: execute without second harness
+    if (opts.mode === "fast" || String(opts.mode).toLowerCase() === "fast") {
+      runMode = "execute";
       opts.skipReview = true;
     }
     if (runMode === "auto") {
-      runMode = inferAutoMode(opts.prompt);
+      runMode = inferSpineMode(opts.prompt);
       emit("mode", "orchestrator", `Auto routed to ${runMode}`, {
         mode: runMode,
-        chatVisible: false,
+        chatVisible: true,
       });
     }
 
@@ -296,54 +314,61 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           : getAgent("codex");
     }
 
+    const useSecond =
+      settingsEarly.pipeline.useSecondHarness !== false && Boolean(reviewer);
     const skipReview =
       opts.skipReview === true ||
       settingsEarly.pipeline.skipReviewDefault === true ||
-      runMode === "ask";
+      isReadOnlyMode(runMode);
 
-    // Ask: guaranteed read-only Q&A
-    if (runMode === "ask") {
-      reviewer = null;
+    emit("mode", "orchestrator", describeModeForTimeline(runMode), {
+      mode: runMode,
+      chatVisible: true,
+    });
+
+    // Ask / Plan / Tickets: primary is RO (reviewer role for FS mediation)
+    if (runMode === "ask" || runMode === "plan" || runMode === "tickets") {
       primary = { ...primary, role: "reviewer" };
-      emit("mode", "orchestrator", "Ask mode — read-only, no patches", {
-        mode: "ask",
-        chatVisible: true,
-      });
     }
 
-    // Change: optional skip second-agent review
-    if (runMode === "change" && skipReview) {
+    // Execute: optional skip second-agent concrete review
+    if (runMode === "execute" && (skipReview || !useSecond)) {
       reviewer = null;
-      emit(
-        "mode",
-        "orchestrator",
-        "Change mode without second-agent review",
-        { mode: "change", skipReview: true, chatVisible: false },
-      );
+      if (skipReview) {
+        emit(
+          "mode",
+          "orchestrator",
+          "Execute without second-harness review",
+          { mode: "execute", skipReview: true, chatVisible: false },
+        );
+      }
     }
 
-    // Plan: read-only planning
-    if (runMode === "plan") {
-      reviewer = null;
-      primary = { ...primary, role: "reviewer" };
-      emit("mode", "orchestrator", "Plan mode — read-only, no file changes", {
-        mode: "plan",
-        chatVisible: true,
-      });
-    }
-
-    // Implement: one ticket from stored plan (action, not ambient mode)
+    // Execute: one ticket from board (or ad-hoc single ticket)
     let implementTicket = null as
       | import("../types.js").PlanTicket
       | null;
     let conversationPlan =
       opts.store.getConversation(opts.conversationId)?.plan ?? null;
-    if (runMode === "implement") {
+    if (runMode === "execute") {
+      // Freeform execute with no board → ad-hoc approved ticket
+      if (!conversationPlan?.tickets?.length && !opts.ticketId) {
+        conversationPlan = adHocTicketPlan(opts.prompt);
+        opts.store.updateConversationMeta(opts.conversationId, {
+          plan: conversationPlan,
+        });
+        emit(
+          "plan_ready",
+          "system",
+          "Ad-hoc ticket created for Execute (auto-approved)",
+          { chatVisible: true, plan: conversationPlan, adHoc: true },
+        );
+      }
       if (!conversationPlan?.tickets?.length) {
         run.state = "failed";
         run.outcome = "failed";
         run.error =
-          "No plan tickets — use Plan first, then Start implementation";
+          "No tickets — use Plan to create a board, or describe work in Execute";
         opts.store.updateRun(run);
         emit("failed", "system", run.error, { chatVisible: true });
         return run;
@@ -364,6 +389,19 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             : undefined) ||
           nextQueuedTicket(conversationPlan) ||
           null;
+      }
+      // Soft warn if multi-ticket draft and not approved — still allow explicit Run
+      if (
+        conversationPlan.tickets.length > 1 &&
+        !planIsApproved(conversationPlan) &&
+        !opts.ticketId
+      ) {
+        emit(
+          "mode",
+          "orchestrator",
+          "Plan is still draft — Approve in Tickets for a clean board, continuing anyway",
+          { chatVisible: true, approvalStatus: conversationPlan.approvalStatus },
+        );
       }
 
       // Block starting a *new* ticket while another is awaiting apply (review).
@@ -486,10 +524,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
     const dest = path.resolve(opts.destinationRoot);
     const mode = opts.baselineMode ?? run.baselineMode;
     const epoch = opts.store.getConversationEpoch(opts.conversationId);
-    // Ask/plan must not leave a sticky dirty epoch for later mutate modes.
-    // Implement with unapplied review tickets also refuses reuse (blocked above).
-    const mutateMode =
-      runMode !== "ask" && runMode !== "plan";
+    // RO modes must not leave a sticky dirty epoch for later execute.
+    // Execute with unapplied review tickets also refuses reuse (blocked above).
+    const mutateMode = runMode === "execute";
     const canReuseEpoch =
       mutateMode &&
       !opts.forceNewSessions &&
@@ -735,7 +772,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           chatVisible: true,
           outcome: "cancelled",
         });
-        if (runMode === "implement") {
+        if (runMode === "execute") {
           resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", "Cancelled — re-queued");
         }
         return run;
@@ -759,7 +796,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           (opts.clarifyFirst ?? settingsPipe.clarifyFirst) &&
           round === 1 &&
           stageStart === "full" &&
-          (runMode === "change" || runMode === "plan") &&
+          (runMode === "execute" || runMode === "plan") &&
           !run.taskContext?.clarifications &&
           !looksAlreadyClarified(opts.prompt);
 
@@ -767,17 +804,27 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           clarifyTurn = true;
           editPrompt = clarifyPrompt(opts.prompt, runMode);
         } else if (runMode === "plan" && round === 1) {
-          editPrompt = planPrompt(opts.prompt);
+          editPrompt = planPrompt(opts.prompt, conversationPlan);
+        } else if (runMode === "tickets" && round === 1) {
+          editPrompt = ticketsModePrompt(opts.prompt, conversationPlan);
         } else if (runMode === "ask" && round === 1) {
-          editPrompt = buildAskPrompt(opts.prompt, iso.baseline.baselineId);
-        } else if (runMode === "implement" && implementTicket && round === 1) {
+          editPrompt = askPromptWithBoard(
+            opts.prompt,
+            iso.baseline.baselineId,
+            conversationPlan,
+          );
+        } else if (runMode === "execute" && implementTicket && round === 1) {
           editPrompt = implementTicketPrompt(
             opts.prompt,
             implementTicket,
             conversationPlan!,
           );
         } else if (round === 1 && stageStart !== "editor") {
-          editPrompt = buildPrimaryPrompt(opts.prompt, iso.baseline.baselineId);
+          editPrompt = withTicketAwareness(
+            buildPrimaryPrompt(opts.prompt, iso.baseline.baselineId),
+            conversationPlan,
+            runMode,
+          );
         } else {
           const continueHint =
             run.checkpoint?.errorClass === "permission_timeout"
@@ -785,10 +832,14 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               : lastReviewSummary ||
                 run.taskContext?.lastReviewFeedback ||
                 "Continue the task from the current isolation workspace.";
-          editPrompt = buildRevisionPrompt(
-            opts.prompt,
-            continueHint,
-            run.taskContext,
+          editPrompt = withTicketAwareness(
+            buildRevisionPrompt(
+              opts.prompt,
+              continueHint,
+              run.taskContext,
+            ),
+            conversationPlan,
+            runMode,
           );
         }
 
@@ -857,7 +908,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             retryable: transient,
             retryStage: "editor",
           });
-          if (runMode === "implement") {
+          if (runMode === "execute") {
             resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", `Editor failed: ${run.error.slice(0,120)}`);
           }
           return run;
@@ -932,8 +983,14 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           opts.store.updateRun(run);
           const followUp =
             runMode === "plan"
-              ? planPrompt(opts.prompt)
-              : buildPrimaryPrompt(opts.prompt, iso.baseline.baselineId);
+              ? planPrompt(opts.prompt, conversationPlan)
+              : runMode === "tickets"
+                ? ticketsModePrompt(opts.prompt, conversationPlan)
+                : withTicketAwareness(
+                    buildPrimaryPrompt(opts.prompt, iso.baseline.baselineId),
+                    conversationPlan,
+                    runMode,
+                  );
           emit(
             "clarify_resolved",
             "system",
@@ -949,8 +1006,90 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           clarifyTurn = false;
         }
 
-        // Ask mode: answer only, never patch/apply
+        // Ask mode: answer only, never patch/apply; optional second harness
         if (runMode === "ask") {
+          // Soft ticket suggestions from answer
+          const askOps = applyTicketOps(
+            conversationPlan,
+            editResult.text,
+            ticketPolicyForMode("ask"),
+          );
+          if (askOps.applied > 0) {
+            conversationPlan = askOps.plan;
+            opts.store.updateConversationMeta(opts.conversationId, {
+              plan: conversationPlan,
+            });
+            emit(
+              "ticket_progress",
+              "orchestrator",
+              `Ask suggested board updates (${askOps.applied})`,
+              { chatVisible: true, plan: conversationPlan },
+            );
+          }
+
+          let askReviewSummary = "Ask complete";
+          let askFindings: import("../types.js").Finding[] = [];
+          const wantAskReview =
+            (opts.reviewAskWithSecondAgent ??
+              settingsPipe2.reviewAskWithSecondAgent === true) &&
+            settingsEarly.pipeline.useSecondHarness !== false;
+          let askReviewer = reviewer;
+          if (wantAskReview && !askReviewer) {
+            try {
+              askReviewer = resolvePipelineAgents(settingsEarly).reviewer;
+            } catch {
+              askReviewer = getAgent("codex");
+            }
+          }
+          if (wantAskReview && askReviewer) {
+            emit(
+              "plan_review_start",
+              "orchestrator",
+              `Second harness reviewing answer (${askReviewer.name})`,
+              { chatVisible: true },
+            );
+            try {
+              const reviewBind = await pool.getOrCreate({
+                conversationId: opts.conversationId,
+                role: "reviewer",
+                agent: askReviewer,
+                cwd: iso.isolationPath,
+                autoApprovePermissions: opts.autoApprovePermissions ?? false,
+                runId: run.id,
+                forceNew,
+                dataRoot: opts.dataRoot,
+                sandboxMode: "reviewer",
+              });
+              attachClient(run.id, reviewBind.client);
+              const pr = await withTransientRetry(
+                () =>
+                  reviewBind.client.prompt(
+                    askReviewPrompt(editResult.text, opts.prompt),
+                  ),
+                2,
+              );
+              const parsed = parseReviewFromText(
+                pr.text,
+                iso.baseline.baselineId,
+              );
+              askReviewSummary = parsed.summary || pr.text.slice(0, 500);
+              askFindings = parsed.findings;
+              emit(
+                "plan_review_done",
+                askReviewer.id === "codex" ? "codex" : "grok",
+                `Answer review: ${parsed.status} — ${truncate(parsed.summary, 200)}`,
+                { chatVisible: true, review: parsed, fullText: pr.text },
+              );
+            } catch (e) {
+              emit(
+                "plan_review_done",
+                "system",
+                `Answer review soft-failed: ${e instanceof Error ? e.message : String(e)}`,
+                { chatVisible: true },
+              );
+            }
+          }
+
           run.state = "completed";
           run.outcome = "answered";
           opts.store.updateRun(run);
@@ -964,18 +1103,17 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             lastText: editResult.text,
             outcome: "answered",
             changeCount: 0,
-            reviewStatus: "aligned",
-            reviewSummary: "Ask complete",
+            reviewStatus: askFindings.length ? "needs_attention" : "aligned",
+            reviewSummary: askReviewSummary,
           });
-          // Isolation was disposable (no epoch set); leave any prior mutate epoch alone
           emitFinalReply(
             emit,
             primary,
             synthesis.markdown || editResult.text,
             {
               status: "aligned",
-              summary: "Ask complete",
-              findings: [],
+              summary: askReviewSummary,
+              findings: askFindings,
               rawText: "",
             },
             round,
@@ -987,24 +1125,110 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           return run;
         }
 
-        // Plan mode: capture plan, optional second-agent review, no apply
+        // Tickets mode: board edits only
+        if (runMode === "tickets") {
+          const ops = applyTicketOps(
+            conversationPlan,
+            editResult.text,
+            "board_edit",
+          );
+          conversationPlan = ops.plan;
+          // Preserve approval if already approved unless tickets fully rewritten empty
+          opts.store.updateConversationMeta(opts.conversationId, {
+            plan: conversationPlan,
+          });
+          run.state = "completed";
+          run.outcome = "answered";
+          opts.store.updateRun(run);
+          emit(
+            "ticket_progress",
+            "orchestrator",
+            `Tickets updated · ${conversationPlan.tickets.length} on board (${ops.applied} ops)`,
+            { chatVisible: true, plan: conversationPlan },
+          );
+          emit(
+            "plan_ready",
+            "system",
+            `Board updated · approval=${conversationPlan.approvalStatus || "draft"}`,
+            { chatVisible: true, plan: conversationPlan },
+          );
+          const te = await attachTerminalEvidence({
+            run,
+            workDir,
+            store: opts.store,
+            emit,
+            userPrompt: opts.prompt,
+            mode: runMode,
+            lastText: editResult.text,
+            outcome: "answered",
+            changeCount: 0,
+          });
+          emitFinalReply(
+            emit,
+            primary,
+            te.synthesis.markdown || editResult.text,
+            {
+              status: "aligned",
+              summary: "Tickets mode complete",
+              findings: [],
+              rawText: "",
+            },
+            round,
+            iso.baseline.baselineId,
+            0,
+            "answered",
+            { synthesis: te.synthesis, evidencePath: te.evidencePath },
+          );
+          return run;
+        }
+
+        // Plan mode: prose + tickets, optional second-harness review, no apply
         if (runMode === "plan") {
           let plan = parsePlanFromText(editResult.text);
+          // Merge with existing board via ticket_ops when present
+          const merged = applyTicketOps(
+            conversationPlan,
+            editResult.text,
+            "plan_draft",
+          );
+          if (merged.applied > 0 && merged.plan.tickets.length) {
+            plan = {
+              ...plan,
+              ...merged.plan,
+              tickets: merged.plan.tickets,
+              goals: merged.plan.goals.length ? merged.plan.goals : plan.goals,
+              risks: merged.plan.risks.length ? merged.plan.risks : plan.risks,
+              approvalStatus: "draft",
+            };
+          } else {
+            plan = { ...plan, approvalStatus: "draft" };
+          }
           const wantPlanReview =
-            opts.reviewPlanWithSecondAgent ??
-            settingsPipe2.reviewPlanWithSecondAgent;
-          if (wantPlanReview && reviewer) {
+            (opts.reviewPlanWithSecondAgent ??
+              settingsPipe2.reviewPlanWithSecondAgent !== false) &&
+            useSecond &&
+            reviewer;
+          // Re-enable reviewer for plan review (was nullified by RO skipReview)
+          let planReviewer = reviewer;
+          if (wantPlanReview && !planReviewer) {
+            try {
+              planReviewer = resolvePipelineAgents(settingsEarly).reviewer;
+            } catch {
+              planReviewer = getAgent("codex");
+            }
+          }
+          if (wantPlanReview && planReviewer) {
             emit(
               "plan_review_start",
               "orchestrator",
-              `Plan review with ${reviewer.name}`,
+              `Plan review with ${planReviewer.name}`,
               { chatVisible: true },
             );
             try {
               const reviewBind = await pool.getOrCreate({
                 conversationId: opts.conversationId,
                 role: "reviewer",
-                agent: reviewer,
+                agent: planReviewer,
                 cwd: iso.isolationPath,
                 autoApprovePermissions: opts.autoApprovePermissions ?? false,
                 runId: run.id,
@@ -1017,7 +1241,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               const pr = await withTransientRetry(
                 () =>
                   reviewBind.client.prompt(
-                    planReviewPrompt(editResult.text, opts.prompt),
+                    planReviewPrompt(editResult.text, opts.prompt, plan),
                   ),
                 2,
               );
@@ -1025,20 +1249,23 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
                 pr.text,
                 iso.baseline.baselineId,
               );
+              const afterReview = applyTicketOps(plan, pr.text, "plan_draft");
               plan = {
-                ...plan,
+                ...afterReview.plan,
                 reviewNotes: parsed.summary || pr.text.slice(0, 2000),
                 reviewFindings: parsed.findings,
+                approvalStatus: "draft",
                 updatedAt: new Date().toISOString(),
               };
               emit(
                 "plan_review_done",
-                reviewer.id === "codex" ? "codex" : "grok",
+                planReviewer.id === "codex" ? "codex" : "grok",
                 `Plan review: ${parsed.status} — ${truncate(parsed.summary, 200)}`,
                 {
                   chatVisible: true,
                   review: parsed,
                   fullText: pr.text,
+                  plan,
                 },
               );
             } catch (e) {
@@ -1050,6 +1277,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               );
             }
           }
+          conversationPlan = plan;
           opts.store.updateConversationMeta(opts.conversationId, {
             plan,
           });
@@ -1059,10 +1287,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           emit(
             "plan_ready",
             "system",
-            `Plan ready with ${plan.tickets.length} ticket(s)${
-              plan.reviewNotes ? " · second-agent review attached" : ""
-            }. Open Tickets → Start implementation.`,
-            { chatVisible: true, plan },
+            `Plan ready · ${plan.tickets.length} ticket(s) · draft — Approve to Execute` +
+              (plan.reviewNotes ? " · second harness reviewed" : ""),
+            { chatVisible: true, plan, needsApproval: true },
           );
           const planEvidence = await attachTerminalEvidence({
             run,
@@ -1346,7 +1573,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               retryStage: "review",
               preservedEditorText: Boolean(lastGrokText),
             });
-            if (runMode === "implement") {
+            if (runMode === "execute") {
               resetTicket(opts.store, opts.conversationId, implementTicket?.id, "queued", `Review failed: ${run.error.slice(0,120)}`);
             }
             return run;
@@ -1392,7 +1619,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           retryable: true,
           retryStage: "editor",
         });
-        if (runMode === "implement") {
+        if (runMode === "execute") {
           resetTicket(opts.store, opts.conversationId, implementTicket?.id, "blocked", `Blocked: ${handoff.feedback.slice(0,120)}`);
         }
         // Still surface editor text if any
@@ -1589,7 +1816,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           });
 
           // Implement mode: mark ticket done/progress
-          if (runMode === "implement" && implementTicket && conversationPlan) {
+          if (runMode === "execute" && implementTicket && conversationPlan) {
             conversationPlan = markTicket(
               conversationPlan,
               implementTicket.id,
@@ -1960,38 +2187,7 @@ async function attachTerminalEvidence(opts: {
 }
 
 function inferAutoMode(prompt: string): ConversationMode {
-  const p = prompt.trim();
-  if (/^\/plan\b/i.test(p)) return "plan";
-  if (
-    /\b(implement|fix|add|create|refactor|rename|delete|write|apply|change)\b/i.test(
-      p,
-    ) &&
-    !/\?$/.test(p)
-  ) {
-    return "change";
-  }
-  if (
-    /\?$/.test(p) ||
-    /^(what|why|how|where|when|who|explain|describe|summarize|list)\b/i.test(p)
-  ) {
-    return "ask";
-  }
-  // Default ambiguous → change only if imperative length; else ask
-  if (p.length < 40 && !/\b(file|code|function|api|bug)\b/i.test(p)) {
-    return "ask";
-  }
-  return "change";
-}
-
-function buildAskPrompt(user: string, baselineId: string): string {
-  return `You are in ASK mode (read-only). Answer the user's question about this codebase.
-You MUST NOT create, edit, or delete any files. Do not propose applying changes.
-Isolation baseline id: ${baselineId}
-
-User question:
-${user}
-
-Give a clear, accurate answer.`;
+  return inferSpineMode(prompt);
 }
 
 /** User already answered clarifications or provided explicit scope. */

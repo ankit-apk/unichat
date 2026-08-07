@@ -813,8 +813,18 @@ html[data-theme="light"] .settings-nav.active {
 .tab-dot-plan {
   background: var(--purple);
 }
+.tab-dot-tickets {
+  background: #6b8cae;
+}
 .tab-dot-wf {
   background: var(--accent-500);
+}
+
+/* Plan approve actions */
+#btn-approve-plan:not([hidden]),
+#btn-request-plan-changes:not([hidden]),
+#btn-execute-next:not([hidden]) {
+  display: inline-flex;
 }
 
 .header-meta-actions,

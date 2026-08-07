@@ -8,6 +8,7 @@ Canonical product and engineering docs for UniChat. Start with [`../AGENTS.md`](
 |----------|-------------|
 | [MEMORY.md](MEMORY.md) | Working memory: current status, compact chronology pointer, open items |
 | [STRATEGY.md](STRATEGY.md) | Production OSS north star, freeze list, competitive map, 0.2 DoD |
+| [UX.md](UX.md) | Mode spine: Ask → Plan → Approve → Tickets → Execute |
 | [DESIGN.md](DESIGN.md) | Closed design: isolation, patch, apply, gates, persistence, security |
 | [ACP.md](ACP.md) | Agent Client Protocol integration (Grok, Codex, others) |
 | [AGENTIC_PLAN.md](AGENTIC_PLAN.md) | Phased implementation plan and exit criteria |

@@ -1,8 +1,15 @@
 /**
  * Plan-mode parsing, ticket queue helpers, and agent prompt builders.
- * Converts free-form plan replies into ConversationPlan + implement prompts.
+ * Converts free-form plan replies into ConversationPlan + execute prompts.
+ * Ticket board context + ticket_ops live in ticket_ops.ts.
  */
 import type { ConversationPlan, PlanTicket } from "../types.js";
+import { nextRunnableTicket, ticketBoardPromptBlock } from "./ticket_ops.js";
+import {
+  ticketPolicyForMode,
+  type TicketMutationPolicy,
+} from "./modes.js";
+import type { ConversationMode } from "../types.js";
 
 /**
  * Parse a plan-mode agent reply into structured goals/steps/tickets.
@@ -30,6 +37,7 @@ export function parsePlanFromText(text: string): ConversationPlan {
       rawText: text,
       createdAt: now,
       updatedAt: now,
+      approvalStatus: "draft",
     };
   }
 
@@ -65,6 +73,7 @@ export function parsePlanFromText(text: string): ConversationPlan {
     rawText: text,
     createdAt: now,
     updatedAt: now,
+    approvalStatus: "draft",
   };
 }
 
@@ -168,7 +177,11 @@ function bulletLines(text: string): string[] {
 export function nextQueuedTicket(
   plan: ConversationPlan,
 ): PlanTicket | undefined {
-  return plan.tickets.find((t) => t.status === "queued" || t.status === "blocked");
+  // Prefer dependency-aware runnable ticket; fall back to first queued/blocked
+  return (
+    nextRunnableTicket(plan) ||
+    plan.tickets.find((t) => t.status === "queued" || t.status === "blocked")
+  );
 }
 
 export function markTicket(
@@ -202,14 +215,22 @@ export function markTicket(
   };
 }
 
-export function planPrompt(user: string): string {
+export function planPrompt(
+  user: string,
+  plan?: ConversationPlan | null,
+): string {
+  const board = ticketBoardPromptBlock(plan ?? null, "plan_draft");
   return `You are in PLAN MODE. READ-ONLY — you MUST NOT create, edit, or delete any files.
-Do not run write tools. Only inspect the codebase and produce a plan.
+Do not run write tools. Only inspect the codebase and produce a plan + ticket board.
 
 User request:
 ${user}
 
-Respond with a JSON object (fenced code block preferred):
+${board}
+
+Respond with:
+1) Clear prose plan for the user (goals, approach, risks).
+2) A JSON object (fenced code block preferred):
 {
   "goals": ["..."],
   "risks": ["..."],
@@ -219,27 +240,35 @@ Respond with a JSON object (fenced code block preferred):
     {
       "id": "t1",
       "title": "Short title",
-      "description": "What to implement",
+      "description": "What to implement + acceptance criteria",
       "status": "queued",
       "depends_on": [],
       "yields": "What this ticket delivers"
     }
-  ]
+  ],
+  "ticket_ops": []
 }
 
-Tickets should be small, ordered implementation units suitable for multi-agent handoff.
-Use depends_on for ordering (ticket ids). yields = short user-facing deliverable.
-After the JSON, you may add a short human summary.`;
+Tickets should be small, ordered units for Execute mode (one ticket per run).
+Use depends_on for ordering. yields = short user-facing deliverable.
+The board becomes draft until the human Approves.`;
 }
 
-export function planReviewPrompt(planText: string, user: string): string {
-  return `You are reviewing a PLAN produced by a previous agent (read-only — do not edit project files).
+export function planReviewPrompt(
+  planText: string,
+  user: string,
+  plan?: ConversationPlan | null,
+): string {
+  const board = ticketBoardPromptBlock(plan ?? null, "plan_draft");
+  return `You are the SECOND HARNESS reviewing a PLAN (read-only — do not edit project files).
 
 User request:
 ${user}
 
 STRUCTURED PLAN (authoritative — improve it, do not ignore it):
 ${planText}
+
+${board}
 
 Your job:
 1) Critique structure, risks, ticket split, missing acceptance criteria, dependencies.
@@ -255,11 +284,65 @@ Respond with JSON (fenced block preferred):
   "tickets": [
     { "id": "t1", "title": "...", "description": "...", "status": "queued", "depends_on": [], "yields": "..." }
   ],
+  "ticket_ops": [],
   "suggested_ticket_fixes": ["..."]
 }
 
 If status is "aligned" and tickets need no change, you may omit "tickets" or repeat them unchanged.
 If you change scope, ALWAYS include the full updated "tickets" array.`;
+}
+
+export function ticketsModePrompt(
+  user: string,
+  plan: ConversationPlan | null,
+): string {
+  const board = ticketBoardPromptBlock(plan, "board_edit");
+  return `You are in TICKETS MODE. READ-ONLY for project files — you edit the **ticket board** only via JSON.
+
+User request:
+${user}
+
+${board}
+
+Refine tickets: acceptance criteria, splits, deps, priorities, blocked reasons.
+Respond with prose for the user + JSON ticket_ops and/or full tickets array.
+Do not implement code. Do not mark tickets done unless the user explicitly says work is already applied.`;
+}
+
+export function askPromptWithBoard(
+  user: string,
+  baselineId: string,
+  plan?: ConversationPlan | null,
+): string {
+  const board = ticketBoardPromptBlock(plan ?? null, "propose_only");
+  return `You are in ASK MODE (read-only Q&A). Do NOT edit project files.
+Baseline: ${baselineId}
+
+User:
+${user}
+
+${board}
+
+Answer thoroughly from the codebase. If the user would benefit from work items, you may suggest tickets via ticket_ops / tickets JSON (draft only — human must approve plan before Execute).`;
+}
+
+export function askReviewPrompt(answer: string, user: string): string {
+  return `You are the SECOND HARNESS reviewing an ASK answer (read-only).
+
+User question:
+${user}
+
+Primary answer:
+${answer}
+
+Critique correctness, missing caveats, and risky advice. Respond with JSON:
+{
+  "status": "aligned" | "needs_attention",
+  "summary": "short verdict",
+  "findings": [{ "severity": "high"|"medium"|"low", "message": "..." }],
+  "ticket_ops": []
+}
+Optional ticket suggestions only — do not claim files were changed.`;
 }
 
 export function clarifyPrompt(user: string, mode: string): string {
@@ -279,18 +362,32 @@ export function implementTicketPrompt(
   ticket: PlanTicket,
   plan: ConversationPlan,
 ): string {
-  return `You are implementing ONE ticket from an approved plan. Stay within the isolation cwd.
+  const board = ticketBoardPromptBlock(plan, "execute_active");
+  return `You are in EXECUTE MODE — implement ONE ticket from the approved board. Stay within the isolation cwd.
 
 Overall goals:
 ${plan.goals.map((g) => `- ${g}`).join("\n")}
 
-Current ticket (${ticket.id}):
+## ACTIVE TICKET (${ticket.id}) — implement only this
 Title: ${ticket.title}
 Description: ${ticket.description}
+Yields: ${ticket.yields || "—"}
 
 Original user intent:
 ${user}
 
-Implement ONLY this ticket. Do not start other tickets.
-When done, summarize what you changed for this ticket.`;
+${board}
+
+Implement ONLY the active ticket. Do not start other tickets.
+When done, summarize what you changed. You may emit ticket_ops set_status on the active ticket (e.g. review) — UniChat also updates the board after gates/apply.`;
+}
+
+/** Append shared board block to any freeform execute / primary prompt. */
+export function withTicketAwareness(
+  body: string,
+  plan: ConversationPlan | null | undefined,
+  mode: ConversationMode,
+): string {
+  const policy = ticketPolicyForMode(mode) as TicketMutationPolicy;
+  return `${body}\n\n${ticketBoardPromptBlock(plan ?? null, policy)}`;
 }

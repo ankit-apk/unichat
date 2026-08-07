@@ -446,6 +446,66 @@ export async function startServer(opts: {
     res.json({ conversation: updated });
   });
 
+  /**
+   * Human plan gate: approve | request_changes | set draft.
+   * Approve unlocks a clean Execute path; request_changes marks draft for Plan iteration.
+   */
+  app.post("/api/conversations/:id/plan/approve", (req, res) => {
+    const c = store.getConversation(req.params.id!);
+    if (!c) {
+      res.status(404).json({ error: "not found" });
+      return;
+    }
+    if (!c.plan?.tickets?.length) {
+      res.status(400).json({ error: "No plan tickets to approve" });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      action?: "approve" | "request_changes" | "draft";
+    };
+    const action = body.action || "approve";
+    const now = new Date().toISOString();
+    let plan = { ...c.plan };
+    if (action === "approve") {
+      plan = {
+        ...plan,
+        approvalStatus: "approved",
+        approvedAt: now,
+        updatedAt: now,
+      };
+    } else if (action === "request_changes") {
+      plan = {
+        ...plan,
+        approvalStatus: "changes_requested",
+        approvedAt: undefined,
+        updatedAt: now,
+      };
+    } else {
+      plan = {
+        ...plan,
+        approvalStatus: "draft",
+        approvedAt: undefined,
+        updatedAt: now,
+      };
+    }
+    store.updateConversationMeta(c.id, { plan });
+    store.addTimeline({
+      id: uuid(),
+      conversationId: c.id,
+      kind: "plan_approval",
+      actor: "user",
+      summary:
+        action === "approve"
+          ? `Plan approved · ${plan.tickets.length} ticket(s) — ready for Execute`
+          : action === "request_changes"
+            ? "Plan changes requested — iterate in Plan mode"
+            : "Plan set back to draft",
+      payload: { action, plan, chatVisible: true },
+      createdAt: now,
+    });
+    res.json({ conversation: store.getConversation(c.id), plan });
+  });
+
   /** Git status for project folder (branch chip). */
   app.get("/api/git/status", async (req, res) => {
     try {
@@ -633,6 +693,7 @@ export async function startServer(opts: {
       ticketId?: string;
       clarifyFirst?: boolean;
       reviewPlanWithSecondAgent?: boolean;
+      reviewAskWithSecondAgent?: boolean;
       /** Run a custom multi-persona workflow instead of stock modes. */
       workflowId?: string;
     };
@@ -760,10 +821,9 @@ export async function startServer(opts: {
         store.getConversation(conversationId)?.mode ||
         settings.pipeline.defaultMode ||
         "auto";
-      // Permissions: never auto-approve for ask/plan; Change uses settings or body.
-      // Default false so UI permission dialog is the real path.
+      // Permissions: never auto-approve for RO modes; Execute uses settings or body.
       const autoApprove =
-        mode === "ask" || mode === "plan"
+        mode === "ask" || mode === "plan" || mode === "tickets"
           ? false
           : body.autoApprovePermissions === true ||
             (settings.pipeline as { autoApprovePermissions?: boolean })
@@ -833,7 +893,10 @@ export async function startServer(opts: {
               body.clarifyFirst ?? settings.pipeline.clarifyFirst === true,
             reviewPlanWithSecondAgent:
               body.reviewPlanWithSecondAgent ??
-              settings.pipeline.reviewPlanWithSecondAgent === true,
+              settings.pipeline.reviewPlanWithSecondAgent !== false,
+            reviewAskWithSecondAgent:
+              body.reviewAskWithSecondAgent ??
+              settings.pipeline.reviewAskWithSecondAgent === true,
             onEvent: (ev) => write({ type: "event", event: ev }),
           });
         });
