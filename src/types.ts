@@ -395,6 +395,15 @@ export interface RunCheckpoint {
   baselineInventoryPath?: string;
   blobRoot?: string;
   taskContext?: TaskContext;
+  /** Absolute path to run-report.json (evidence). */
+  evidencePath?: string;
+  /** Workflow: next step index when paused (awaitApproval). */
+  nextStepIndex?: number;
+  workflowId?: string;
+  /** Last synthesis title for UI without reloading report. */
+  synthesisTitle?: string;
+  gatesOk?: boolean;
+  missionStage?: string;
 }
 
 export interface RunRecord {

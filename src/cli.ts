@@ -275,6 +275,22 @@ program
   });
 
 program
+  .command("reliability")
+  .description("Run offline reliability pack (no live agents)")
+  .action(() => {
+    // Dynamic import keeps CLI boot light
+    import("./orchestrator/reliability.js").then(({ runReliabilityPack }) => {
+      const { ok, checks } = runReliabilityPack();
+      for (const c of checks) {
+        console.log(`${c.ok ? "PASS" : "FAIL"}  ${c.id}  ${c.name}`);
+        if (!c.ok) console.log(`       ${c.detail}`);
+      }
+      console.log(ok ? "\nReliability pack OK" : "\nReliability pack FAILED");
+      process.exitCode = ok ? 0 : 1;
+    });
+  });
+
+program
   .command("serve")
   .description("Start UniChat web UI + API")
   .option("--port <n>", "Port", "8787")

@@ -20,7 +20,8 @@ UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestr
 | Design | **Closed** (implementation-ready) |
 | Code / scaffold | **Implemented** — CLI, orchestrator, isolation, patch, apply, SQLite, web UI |
 | Open-source polish | **Done** — LICENSE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CI, README |
-| Next build step | Live auth smoke (`probe` / `chat`), harden sandbox, optional three-way merge; **personas / workflows wishlist** ([docs/WISHLIST.md](docs/WISHLIST.md)); phase 10 registry / parallel isolations |
+| Product strategy | [docs/STRATEGY.md](docs/STRATEGY.md) — control plane (not Super clone); 0.2 pack in tree |
+| Next build step | Operator live smoke, sandbox harden, unified ControlPlan executor, phase 10 parallel isolations |
 
 ## Hard invariants (do not violate)
 

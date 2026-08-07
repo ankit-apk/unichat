@@ -38,6 +38,7 @@
     "test:watch": "vitest",
     "probe:matrix": "tsx src/cli.ts probe-matrix",
     "smoke": "bash scripts/live-smoke.sh",
+    "reliability": "tsx src/cli.ts reliability",
     "typecheck": "tsc --noEmit",
     "ui:dev": "tsx src/cli.ts serve --dev"
   },

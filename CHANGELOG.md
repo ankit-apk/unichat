@@ -5,6 +5,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Production 0.2 (control plane)
+
+- Strategy doc: `docs/STRATEGY.md` (north star, freeze list, competitive map)
+- Artifact bus between workflow / pipeline stages
+- Synthesis layer — multi-step work collapses to one user-facing outcome
+- Evidence / run report (`run-report.json`, `GET /api/runs/:id/report`, Checks UI)
+- Workflow final path uses stock-style gates + isolation tests when configured
+- Mission stage labels; continue-workflow resume from checkpoint
+- Offline reliability pack: `npm run reliability` (also in `npm run smoke`)
+- Workflow no longer force-applies on conflict (quarantine path, stock parity)
+
 ### Open-source readiness
 
 - MIT `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`

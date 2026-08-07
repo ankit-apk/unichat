@@ -56,6 +56,14 @@ import {
   unregisterActiveRun,
 } from "./run_control.js";
 import { isPermissionTimeoutError } from "../permissions/queue.js";
+import { ArtifactBus } from "./artifacts.js";
+import { synthesizeRun } from "./synthesis.js";
+import { buildEvidenceReport, writeEvidenceReport } from "./evidence.js";
+import {
+  describeControlPlan,
+  missionStageFromRunState,
+  missionLabel,
+} from "./control_plan.js";
 
 function resetTicket(
   store: UniChatStore,
@@ -946,11 +954,24 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           run.state = "completed";
           run.outcome = "answered";
           opts.store.updateRun(run);
+          const { synthesis, evidencePath } = await attachTerminalEvidence({
+            run,
+            workDir,
+            store: opts.store,
+            emit,
+            userPrompt: opts.prompt,
+            mode: runMode,
+            lastText: editResult.text,
+            outcome: "answered",
+            changeCount: 0,
+            reviewStatus: "aligned",
+            reviewSummary: "Ask complete",
+          });
           // Isolation was disposable (no epoch set); leave any prior mutate epoch alone
           emitFinalReply(
             emit,
             primary,
-            editResult.text,
+            synthesis.markdown || editResult.text,
             {
               status: "aligned",
               summary: "Ask complete",
@@ -961,6 +982,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             iso.baseline.baselineId,
             0,
             "answered",
+            { synthesis, evidencePath },
           );
           return run;
         }
@@ -1042,10 +1064,23 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             }. Open Tickets → Start implementation.`,
             { chatVisible: true, plan },
           );
+          const planEvidence = await attachTerminalEvidence({
+            run,
+            workDir,
+            store: opts.store,
+            emit,
+            userPrompt: opts.prompt,
+            mode: runMode,
+            lastText: editResult.text,
+            outcome: "answered",
+            changeCount: 0,
+            reviewStatus: plan.reviewNotes ? "needs_attention" : "aligned",
+            reviewSummary: plan.reviewNotes || "Plan mode complete",
+          });
           emitFinalReply(
             emit,
             primary,
-            editResult.text,
+            planEvidence.synthesis.markdown || editResult.text,
             {
               status: "aligned",
               summary: "Plan mode complete",
@@ -1056,6 +1091,10 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             iso.baseline.baselineId,
             0,
             "answered",
+            {
+              synthesis: planEvidence.synthesis,
+              evidencePath: planEvidence.evidencePath,
+            },
           );
           setCheckpoint({
             stage: "c7_outcome",
@@ -1063,6 +1102,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             changeCount: 0,
             retryable: false,
             taskContext: run.taskContext,
+            evidencePath: planEvidence.evidencePath,
+            synthesisTitle: planEvidence.synthesis.title,
+            missionStage: "done",
           });
           return run;
         }
@@ -1432,10 +1474,94 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
           const outcome =
             finalBundle.entries.length === 0 ? "no_changes" : "changes_ready";
+
+          const planSnap =
+            opts.store.getConversation(opts.conversationId)?.plan ?? null;
+          const synthesis = synthesizeRun({
+            userPrompt: opts.prompt,
+            outcome,
+            changeCount: finalBundle.entries.length,
+            plan: planSnap,
+            lastText: replyText,
+            reviewStatus: review.status,
+            reviewSummary: review.summary,
+            gatesOk: true,
+            stepCount: round,
+            mode: runMode,
+          });
+          const bus = new ArtifactBus(run.id, workDir);
+          bus.push({
+            kind: "mission",
+            label: "Control plan",
+            summary: describeControlPlan({
+              mode: runMode,
+              maxRounds,
+            }),
+          });
+          bus.pushPatch({
+            changeCount: finalBundle.entries.length,
+            resultTreeId: finalBundle.resultTreeId,
+            baselineId: run.baselineId,
+          });
+          bus.pushReview(review);
+          bus.pushGates(gates, true, { finalVerify: true });
+          bus.push({
+            kind: "synthesis",
+            label: "Synthesis",
+            summary: synthesis.title,
+            data: synthesis,
+          });
+          const evidence = buildEvidenceReport({
+            runId: run.id,
+            conversationId: opts.conversationId,
+            destinationRoot: run.destinationRoot,
+            prompt: opts.prompt,
+            mode: runMode,
+            baselineId: run.baselineId,
+            resultTreeId: finalBundle.resultTreeId,
+            isolationPath: run.isolationPath,
+            changeCount: finalBundle.entries.length,
+            outcome,
+            state:
+              finalBundle.entries.length === 0
+                ? "completed"
+                : "awaiting_approval",
+            tests: { passed: testsPassed, detail: testDetail },
+            gates,
+            gatesOk: true,
+            review: {
+              status: review.status,
+              summary: review.summary,
+              findingCount: review.findings.length,
+              reviewedTreeId: review.reviewedTreeId,
+            },
+            artifacts: bus.list(),
+            synthesis,
+          });
+          const evidencePath = await writeEvidenceReport(workDir, evidence);
+          await bus.persist();
+          emit("synthesis", "system", synthesis.title, {
+            chatVisible: true,
+            synthesis,
+          });
+          emit("evidence", "system", "Run evidence report written", {
+            chatVisible: false,
+            evidencePath,
+            report: evidence,
+          });
+          emit("mission_stage", "orchestrator", `Mission · ${missionLabel(missionStageFromRunState(finalBundle.entries.length === 0 ? "completed" : "awaiting_approval"))}`, {
+            chatVisible: false,
+            missionStage: missionStageFromRunState(
+              finalBundle.entries.length === 0
+                ? "completed"
+                : "awaiting_approval",
+            ),
+          });
+
           emitFinalReply(
             emit,
             primary,
-            replyText,
+            synthesis.markdown || replyText,
             review,
             round,
             finalBundle.resultTreeId,
@@ -1452,6 +1578,14 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             taskContext: run.taskContext,
             blobRoot: run.checkpoint?.blobRoot,
             baselineInventoryPath: run.checkpoint?.baselineInventoryPath,
+            evidencePath,
+            synthesisTitle: synthesis.title,
+            gatesOk: true,
+            missionStage: missionStageFromRunState(
+              finalBundle.entries.length === 0
+                ? "completed"
+                : "awaiting_approval",
+            ),
           });
 
           // Implement mode: mark ticket done/progress
@@ -1678,6 +1812,7 @@ function emitFinalReply(
   resultTreeId: string,
   changeCount: number,
   outcome?: string,
+  extra?: { synthesis?: unknown; evidencePath?: string },
 ): void {
   emit(
     "final_reply",
@@ -1693,8 +1828,135 @@ function emitFinalReply(
       agentName: primary.name,
       chatVisible: true,
       outcome: outcome ?? (changeCount === 0 ? "answered" : "changes_ready"),
+      synthesis: extra?.synthesis,
+      evidencePath: extra?.evidencePath,
     },
   );
+}
+
+/**
+ * Write synthesis + evidence for terminal runs (ask/plan/no-change/failed soft).
+ * Mutates run.checkpoint with evidencePath / synthesisTitle.
+ */
+async function attachTerminalEvidence(opts: {
+  run: RunRecord;
+  workDir: string;
+  store: UniChatStore;
+  emit: (
+    kind: string,
+    actor: TimelineEvent["actor"],
+    summary: string,
+    payload?: unknown,
+  ) => void;
+  userPrompt: string;
+  mode: string;
+  lastText: string;
+  outcome: string;
+  changeCount?: number;
+  reviewStatus?: string;
+  reviewSummary?: string;
+  gates?: import("../types.js").GateResult[];
+  gatesOk?: boolean;
+}): Promise<{
+  synthesis: ReturnType<typeof synthesizeRun>;
+  evidencePath: string;
+}> {
+  const plan =
+    opts.store.getConversation(opts.run.conversationId)?.plan ?? null;
+  const changeCount = opts.changeCount ?? 0;
+  const synthesis = synthesizeRun({
+    userPrompt: opts.userPrompt,
+    outcome: opts.outcome,
+    changeCount,
+    plan,
+    lastText: opts.lastText,
+    reviewStatus: opts.reviewStatus,
+    reviewSummary: opts.reviewSummary,
+    gatesOk: opts.gatesOk,
+    mode: opts.mode,
+  });
+  const bus = new ArtifactBus(opts.run.id, opts.workDir);
+  bus.push({
+    kind: "mission",
+    label: "Control plan",
+    summary: describeControlPlan({
+      mode: opts.mode,
+      maxRounds: opts.run.maxRounds,
+    }),
+  });
+  if (opts.lastText) {
+    bus.push({
+      kind: "step_text",
+      label: "Final agent text",
+      summary: opts.lastText.slice(0, 280),
+      data: { textPreview: opts.lastText.slice(0, 4000) },
+    });
+  }
+  bus.push({
+    kind: "synthesis",
+    label: "Synthesis",
+    summary: synthesis.title,
+    data: synthesis,
+  });
+  if (opts.gates) {
+    bus.pushGates(opts.gates, Boolean(opts.gatesOk), { finalVerify: true });
+  }
+  const evidence = buildEvidenceReport({
+    runId: opts.run.id,
+    conversationId: opts.run.conversationId,
+    destinationRoot: opts.run.destinationRoot,
+    prompt: opts.userPrompt,
+    mode: opts.mode,
+    baselineId: opts.run.baselineId,
+    resultTreeId: opts.run.resultTreeId,
+    isolationPath: opts.run.isolationPath,
+    changeCount,
+    outcome: opts.outcome,
+    state: opts.run.state,
+    gates: opts.gates,
+    gatesOk: opts.gatesOk,
+    review: opts.reviewStatus
+      ? {
+          status: opts.reviewStatus,
+          summary: opts.reviewSummary || "",
+          findingCount: 0,
+        }
+      : undefined,
+    apply: opts.run.journalPath
+      ? { journalPath: opts.run.journalPath, status: opts.outcome }
+      : undefined,
+    artifacts: bus.list(),
+    synthesis,
+  });
+  const evidencePath = await writeEvidenceReport(opts.workDir, evidence);
+  await bus.persist();
+  opts.run.checkpoint = {
+    ...(opts.run.checkpoint ?? { stage: "c7_outcome" }),
+    stage: opts.run.checkpoint?.stage ?? "c7_outcome",
+    evidencePath,
+    synthesisTitle: synthesis.title,
+    gatesOk: opts.gatesOk,
+    missionStage: missionStageFromRunState(opts.run.state),
+    changeCount,
+    lastEditorText: opts.lastText,
+    workDir: opts.workDir,
+    isolationPath: opts.run.isolationPath,
+    baselineId: opts.run.baselineId,
+    resultTreeId: opts.run.resultTreeId,
+    patchBundlePath: opts.run.patchBundlePath,
+    taskContext: opts.run.taskContext,
+  };
+  opts.store.updateRun(opts.run);
+  opts.emit("synthesis", "system", synthesis.title, {
+    chatVisible: true,
+    synthesis,
+  });
+  opts.emit("evidence", "system", "Run evidence report written", {
+    chatVisible: false,
+    evidencePath,
+    report: evidence,
+  });
+  return { synthesis, evidencePath };
 }
 
 function inferAutoMode(prompt: string): ConversationMode {
@@ -1824,6 +2086,22 @@ async function doApply(
       outcome: "applied",
       chatVisible: true,
     });
+    try {
+      await attachTerminalEvidence({
+        run,
+        workDir,
+        store: opts.store,
+        emit,
+        userPrompt: run.prompt,
+        mode: run.taskContext?.mode || "change",
+        lastText: result.message,
+        outcome: "applied",
+        changeCount: run.checkpoint?.changeCount ?? 0,
+        gatesOk: true,
+      });
+    } catch {
+      /* non-fatal evidence refresh */
+    }
   } else if (result.status === "conflict") {
     run.state = "failed";
     run.outcome = "failed";
@@ -1986,6 +2264,27 @@ export async function retryFailedRun(
   ) {
     throw new Error(`Run is not retryable (state=${prior.state})`);
   }
+
+  // Workflow resume (paused or failed after step)
+  const wfId = prior.checkpoint?.workflowId;
+  if (wfId && prior.taskContext?.mode === "workflow") {
+    const { executeWorkflowRun } = await import("./workflow.js");
+    return executeWorkflowRun({
+      store,
+      dataRoot,
+      conversationId: prior.conversationId,
+      destinationRoot: prior.destinationRoot,
+      prompt: prior.prompt,
+      workflowId: wfId,
+      baselineMode: prior.baselineMode,
+      testCommand: prior.testCommand,
+      maxRounds: prior.maxRounds,
+      autoApply: prior.autoApply,
+      resumeFrom: { runId: prior.id },
+      onEvent,
+    });
+  }
+
   const resolved =
     stage ??
     prior.checkpoint?.retryStage ??
@@ -2009,6 +2308,7 @@ export async function retryFailedRun(
 /**
  * User approved more revision cycles after maxRounds pause.
  * Continues the same run + sticky sessions (no cold start).
+ * Workflow pauses (awaitApproval) resume the custom workflow from nextStepIndex.
  */
 export async function approveMoreCycles(
   store: UniChatStore,
@@ -2024,6 +2324,44 @@ export async function approveMoreCycles(
       `Run is not awaiting more cycles (state=${prior.state})`,
     );
   }
+
+  const wfId = prior.checkpoint?.workflowId;
+  if (wfId) {
+    prior.state = "editing";
+    prior.error = undefined;
+    if (prior.checkpoint) prior.checkpoint.pendingMoreCycles = false;
+    store.updateRun(prior);
+    store.addTimeline({
+      id: uuid(),
+      conversationId: prior.conversationId,
+      runId: prior.id,
+      kind: "more_cycles_approved",
+      actor: "system",
+      summary: `Continuing workflow from step ${(prior.checkpoint?.nextStepIndex ?? 0) + 1}`,
+      payload: {
+        workflowId: wfId,
+        nextStepIndex: prior.checkpoint?.nextStepIndex,
+        chatVisible: true,
+      },
+      createdAt: new Date().toISOString(),
+    });
+    const { executeWorkflowRun } = await import("./workflow.js");
+    return executeWorkflowRun({
+      store,
+      dataRoot,
+      conversationId: prior.conversationId,
+      destinationRoot: prior.destinationRoot,
+      prompt: prior.prompt,
+      workflowId: wfId,
+      baselineMode: prior.baselineMode,
+      testCommand: prior.testCommand,
+      maxRounds: prior.maxRounds,
+      autoApply: prior.autoApply,
+      resumeFrom: { runId: prior.id },
+      onEvent,
+    });
+  }
+
   const extra = Math.max(1, Math.min(10, additionalRounds));
   const newMax = prior.currentRound + extra;
   prior.maxRounds = newMax;

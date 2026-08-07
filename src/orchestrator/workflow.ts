@@ -14,13 +14,15 @@ import { v4 as uuid } from "uuid";
 import type {
   BaselineMode,
   ConversationPlan,
+  GateResult,
+  ReviewResult,
   RunRecord,
   TimelineEvent,
   WorkflowStep,
 } from "../types.js";
 import { UniChatStore } from "../store/db.js";
 import { createIsolation } from "../workspace/isolation.js";
-import { scanInventory } from "../workspace/inventory.js";
+import { scanInventory, computeTreeId } from "../workspace/inventory.js";
 import { loadPolicy } from "../workspace/policy.js";
 import {
   buildPatchBundle,
@@ -47,6 +49,15 @@ import {
 } from "./personas.js";
 import { finalizeSuccessfulApply } from "./run.js";
 import { applyPatchBundle } from "../apply/journal.js";
+import { ArtifactBus } from "./artifacts.js";
+import { synthesizeFromBus } from "./synthesis.js";
+import { buildEvidenceReport, writeEvidenceReport } from "./evidence.js";
+import {
+  describeControlPlan,
+  missionStageForWorkflowJob,
+  missionLabel,
+} from "./control_plan.js";
+import { runTestsInIsolation } from "./tests.js";
 
 export interface WorkflowRunOptions {
   store: UniChatStore;
@@ -60,6 +71,11 @@ export interface WorkflowRunOptions {
   autoApply?: boolean;
   autoApprovePermissions?: boolean;
   maxRounds?: number;
+  /**
+   * Resume a paused workflow (awaitApproval) from checkpoint.nextStepIndex.
+   * Reuses isolation + artifacts from the prior run when possible.
+   */
+  resumeFrom?: { runId: string };
   onEvent?: (ev: TimelineEvent) => void;
 }
 
@@ -204,32 +220,52 @@ export async function executeWorkflowRun(
     throw new Error(`Workflow not found or empty: ${opts.workflowId}`);
   }
 
-  const runId = uuid();
+  const resuming = Boolean(opts.resumeFrom?.runId);
+  const prior = resuming
+    ? opts.store.getRun(opts.resumeFrom!.runId)
+    : null;
+  if (resuming && !prior) {
+    throw new Error(`Resume run not found: ${opts.resumeFrom!.runId}`);
+  }
+
+  const runId = prior?.id ?? uuid();
   const now = new Date().toISOString();
-  const workDir = path.join(opts.dataRoot, "runs", runId);
+  const workDir =
+    prior?.checkpoint?.workDir ||
+    path.join(opts.dataRoot, "runs", runId);
   await mkdir(workDir, { recursive: true });
 
-  const run: RunRecord = {
-    id: runId,
-    conversationId: opts.conversationId,
-    state: "created",
-    baselineMode: opts.baselineMode ?? settings.pipeline.defaultBaselineMode,
-    destinationRoot: path.resolve(opts.destinationRoot),
-    prompt: opts.prompt,
-    testCommand:
-      opts.testCommand || settings.pipeline.defaultTestCommand || undefined,
-    maxRounds: opts.maxRounds ?? settings.pipeline.maxRounds ?? 5,
-    currentRound: 0,
-    autoApply: opts.autoApply ?? settings.pipeline.autoApplyDefault ?? false,
-    taskContext: {
-      userIntent: opts.prompt,
-      mode: "workflow",
-      acceptanceNotes: `Workflow: ${workflow.name} (${workflow.id})`,
-    },
-    createdAt: now,
-    updatedAt: now,
-  };
-  opts.store.createRun(run);
+  let run: RunRecord;
+  if (prior) {
+    run = prior;
+    run.prompt = opts.prompt || run.prompt;
+    run.state = "created";
+    run.error = undefined;
+    run.outcome = undefined;
+    opts.store.updateRun(run);
+  } else {
+    run = {
+      id: runId,
+      conversationId: opts.conversationId,
+      state: "created",
+      baselineMode: opts.baselineMode ?? settings.pipeline.defaultBaselineMode,
+      destinationRoot: path.resolve(opts.destinationRoot),
+      prompt: opts.prompt,
+      testCommand:
+        opts.testCommand || settings.pipeline.defaultTestCommand || undefined,
+      maxRounds: opts.maxRounds ?? settings.pipeline.maxRounds ?? 5,
+      currentRound: 0,
+      autoApply: opts.autoApply ?? settings.pipeline.autoApplyDefault ?? false,
+      taskContext: {
+        userIntent: opts.prompt,
+        mode: "workflow",
+        acceptanceNotes: `Workflow: ${workflow.name} (${workflow.id})`,
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+    opts.store.createRun(run);
+  }
 
   const emit = (
     kind: string,
@@ -252,20 +288,50 @@ export async function executeWorkflowRun(
   };
 
   registerActiveRun(run.id, opts.conversationId);
-  let lastText = "";
-  let lastReviewSummary = "";
-  let changeCount = 0;
+  let lastText = prior?.checkpoint?.lastEditorText ?? "";
+  let lastReviewSummary = prior?.checkpoint?.lastReviewSummary ?? "";
+  let changeCount = prior?.checkpoint?.changeCount ?? 0;
   const stepOutputs: StepOutput[] = [];
   /** Same CLI+role as previous step → reuse session so agents "talk" in-thread. */
   let lastSessionKey: string | null = null;
+  const bus = new ArtifactBus(run.id, workDir);
+  let lastReview: ReviewResult | null = null;
+  let lastGates: GateResult[] = [];
+  let lastGatesOk: boolean | undefined;
+  let testsPassed = true;
+  let testDetail = "no tests configured";
+  const startStep =
+    resuming && typeof prior?.checkpoint?.nextStepIndex === "number"
+      ? prior.checkpoint.nextStepIndex
+      : 0;
 
   try {
     emit(
       "workflow_start",
       "orchestrator",
-      `Workflow “${workflow.name}” · ${workflow.steps.length} step(s)`,
-      { chatVisible: true, workflow },
+      resuming
+        ? `Resume workflow “${workflow.name}” from step ${startStep + 1}`
+        : `Workflow “${workflow.name}” · ${workflow.steps.length} step(s)`,
+      {
+        chatVisible: true,
+        workflow,
+        resume: resuming,
+        controlPlan: describeControlPlan({
+          mode: "workflow",
+          workflowName: workflow.name,
+          stepCount: workflow.steps.length,
+        }),
+      },
     );
+    bus.push({
+      kind: "mission",
+      label: "Control plan",
+      summary: describeControlPlan({
+        mode: "workflow",
+        workflowName: workflow.name,
+        stepCount: workflow.steps.length,
+      }),
+    });
 
     const needsWrite = workflow.steps.some(
       (s) => s.job === "edit" || s.job === "implement" || s.job === "custom",
@@ -273,41 +339,90 @@ export async function executeWorkflowRun(
     const mode = run.baselineMode;
     const dest = run.destinationRoot;
 
-    run.state = "isolating";
-    opts.store.updateRun(run);
-    const iso = await createIsolation({
-      destinationRoot: dest,
-      mode,
-      workDir,
-    });
-    const invPath = await saveBaselineInventory(workDir, iso.baseline);
-    const blobRoot = path.join(workDir, "blobs");
-    run.isolationPath = iso.isolationPath;
-    run.baselineId = iso.baseline.baselineId;
-    opts.store.updateRun(run);
-    opts.store.setConversationEpoch({
-      conversationId: opts.conversationId,
-      destinationRoot: dest,
-      baselineMode: mode,
-      isolationPath: iso.isolationPath,
-      baselineId: iso.baseline.baselineId,
-      workDir,
-      baselineInventoryPath: invPath,
-      blobRoot,
-      generation: 1,
-      updatedAt: new Date().toISOString(),
-    });
-    emit(
-      "isolated",
-      "system",
-      `Isolation ready for workflow (write=${needsWrite})`,
-      { isolationPath: iso.isolationPath, chatVisible: false },
-    );
+    let iso: Awaited<ReturnType<typeof createIsolation>>;
+    let blobRoot: string;
+
+    if (
+      resuming &&
+      prior?.isolationPath &&
+      prior.baselineId &&
+      prior.checkpoint?.blobRoot
+    ) {
+      // Reuse isolation epoch (do not re-copy workspace)
+      const { BlobStore } = await import("../workspace/blobs.js");
+      blobRoot = prior.checkpoint.blobRoot;
+      const blobStore = new BlobStore(blobRoot);
+      await blobStore.init();
+      const { loadBaselineInventory } = await import(
+        "../workspace/baseline_persist.js"
+      );
+      const invPath =
+        prior.checkpoint.baselineInventoryPath ||
+        path.join(workDir, "baseline-inventory.json");
+      const baseline = await loadBaselineInventory(invPath);
+      if (!baseline) {
+        throw new Error(
+          `Cannot resume workflow: baseline inventory missing at ${invPath}`,
+        );
+      }
+      const policy = loadPolicy(prior.isolationPath);
+      iso = {
+        isolationPath: prior.isolationPath,
+        baseline,
+        policy,
+        mode,
+        destinationRoot: dest,
+        blobStore,
+        metaPath: path.join(workDir, "isolation-meta.json"),
+      };
+      run.isolationPath = prior.isolationPath;
+      run.baselineId = prior.baselineId;
+      run.patchBundlePath = prior.patchBundlePath;
+      run.resultTreeId = prior.resultTreeId;
+      opts.store.updateRun(run);
+      emit(
+        "isolation_reused",
+        "system",
+        "Resuming workflow on existing isolation",
+        { isolationPath: prior.isolationPath, chatVisible: false },
+      );
+    } else {
+      run.state = "isolating";
+      opts.store.updateRun(run);
+      iso = await createIsolation({
+        destinationRoot: dest,
+        mode,
+        workDir,
+      });
+      const invPath = await saveBaselineInventory(workDir, iso.baseline);
+      blobRoot = path.join(workDir, "blobs");
+      run.isolationPath = iso.isolationPath;
+      run.baselineId = iso.baseline.baselineId;
+      opts.store.updateRun(run);
+      opts.store.setConversationEpoch({
+        conversationId: opts.conversationId,
+        destinationRoot: dest,
+        baselineMode: mode,
+        isolationPath: iso.isolationPath,
+        baselineId: iso.baseline.baselineId,
+        workDir,
+        baselineInventoryPath: invPath,
+        blobRoot,
+        generation: 1,
+        updatedAt: new Date().toISOString(),
+      });
+      emit(
+        "isolated",
+        "system",
+        `Isolation ready for workflow (write=${needsWrite})`,
+        { isolationPath: iso.isolationPath, chatVisible: false },
+      );
+    }
 
     const pool = getSessionPool(opts.store);
     const autoApprove = Boolean(opts.autoApprovePermissions);
 
-    for (let i = 0; i < workflow.steps.length; i++) {
+    for (let i = startStep; i < workflow.steps.length; i++) {
       if (isCancelled(run.id)) {
         run.state = "cancelled";
         run.outcome = "cancelled";
@@ -353,6 +468,7 @@ export async function executeWorkflowRun(
       const planNow =
         opts.store.getConversation(opts.conversationId)?.plan ?? null;
 
+      const mission = missionStageForWorkflowJob(step.job);
       emit(
         "workflow_step",
         "orchestrator",
@@ -370,6 +486,18 @@ export async function executeWorkflowRun(
           agentId: cliId,
           sessionReused: !forceNew,
           handoffFrom: i > 0 ? stepOutputs[i - 1] : null,
+          missionStage: mission,
+          missionLabel: missionLabel(mission),
+        },
+      );
+      emit(
+        "mission_stage",
+        "orchestrator",
+        `Mission · ${missionLabel(mission)} (step ${i + 1}/${workflow.steps.length})`,
+        {
+          chatVisible: false,
+          missionStage: mission,
+          stepIndex: i,
         },
       );
 
@@ -425,6 +553,13 @@ export async function executeWorkflowRun(
         text: result.text,
         sessionReused: bind.reused,
       });
+      bus.pushStepText({
+        stepIndex: i,
+        personaName: persona.name,
+        job: step.job,
+        text: result.text,
+        sessionReused: bind.reused,
+      });
 
       emit(
         "workflow_step_done",
@@ -445,6 +580,7 @@ export async function executeWorkflowRun(
       if (step.job === "plan") {
         const plan = parsePlanFromText(result.text);
         opts.store.updateConversationMeta(opts.conversationId, { plan });
+        bus.pushPlan(plan, i);
         emit(
           "plan_ready",
           "system",
@@ -466,6 +602,14 @@ export async function executeWorkflowRun(
             (f) => `[${f.severity}] ${f.message}`,
           ),
         ].join("\n");
+        bus.pushPlan(next, i);
+        bus.push({
+          kind: "review",
+          label: "Plan review",
+          stepIndex: i,
+          summary: next.reviewNotes?.slice(0, 200),
+          data: { findings: next.reviewFindings },
+        });
         emit(
           "plan_review_done",
           agent.id === "codex" ? "codex" : "grok",
@@ -495,6 +639,7 @@ export async function executeWorkflowRun(
             opts.store.updateConversationMeta(opts.conversationId, {
               plan: maybe,
             });
+            bus.pushPlan(maybe, i);
             emit(
               "plan_ready",
               "system",
@@ -517,19 +662,58 @@ export async function executeWorkflowRun(
         run.resultTreeId = bundle.resultTreeId;
         changeCount = bundle.entries.length;
         opts.store.updateRun(run);
+        bus.pushPatch({
+          changeCount,
+          resultTreeId: bundle.resultTreeId,
+          baselineId: run.baselineId,
+          stepIndex: i,
+          summary: summarizeBundle(bundle),
+        });
         emit("patch_bundle", "system", summarizeBundle(bundle), {
           changeCount,
           chatVisible: false,
         });
+
+        // Stock path: run tests in isolation when configured
+        if (run.testCommand && changeCount > 0) {
+          run.state = "testing";
+          opts.store.updateRun(run);
+          emit("testing", "system", `Running tests: ${run.testCommand}`, {
+            chatVisible: true,
+            stepIndex: i,
+          });
+          const tr = await runTestsInIsolation({
+            isolationPath: iso.isolationPath,
+            command: run.testCommand,
+            dataRoot: opts.dataRoot,
+          });
+          testsPassed = tr.passed;
+          testDetail = tr.detail;
+          bus.push({
+            kind: "test",
+            label: "Isolation tests",
+            stepIndex: i,
+            summary: testsPassed ? "passed" : "failed",
+            data: { passed: testsPassed, detail: testDetail },
+          });
+          emit(
+            "testing",
+            "system",
+            testsPassed ? "Tests passed" : `Tests failed: ${truncate(testDetail, 200)}`,
+            { chatVisible: true, passed: testsPassed, detail: testDetail },
+          );
+        }
       } else if (step.job === "review") {
         const policy = loadPolicy(iso.isolationPath);
         const after = await scanInventory(iso.isolationPath, policy);
         const frozen = run.resultTreeId || after.baselineId;
         const review = parseReviewFromText(result.text, frozen);
+        lastReview = review;
         lastReviewSummary = [
           review.summary,
           ...review.findings.map((f) => `[${f.severity}] ${f.message}`),
         ].join("\n");
+        bus.pushReview(review, i);
         emit(
           "review_done",
           agent.id === "codex" ? "codex" : "grok",
@@ -539,23 +723,27 @@ export async function executeWorkflowRun(
         if (run.patchBundlePath && changeCount > 0) {
           const gates = evaluateGates({
             review,
-            testsPassed: true,
-            testDetail: "skipped in workflow step",
+            testsPassed,
+            testDetail,
             frozenTreeId: frozen,
             currentTreeId: frozen,
             reviewedTreeId: review.reviewedTreeId || frozen,
             finalVerify: false,
           });
+          lastGates = gates.gates;
+          lastGatesOk = gates.ok;
+          bus.pushGates(gates.gates, gates.ok, { stepIndex: i });
           emit(
             "gates",
             "orchestrator",
             gates.ok ? "Gates ok" : "Gates need attention",
-            { gates: gates.gates, chatVisible: false },
+            { gates: gates.gates, chatVisible: true },
           );
         }
       }
 
       if (step.awaitApproval && i < workflow.steps.length - 1) {
+        await bus.persist();
         run.state = "awaiting_more_cycles";
         run.outcome = "awaiting_more_cycles";
         run.error = `Paused after step ${i + 1} (${step.label || step.job}) — continue workflow when ready`;
@@ -567,29 +755,285 @@ export async function executeWorkflowRun(
           patchBundlePath: run.patchBundlePath,
           isolationPath: run.isolationPath,
           baselineId: run.baselineId,
+          resultTreeId: run.resultTreeId,
           blobRoot,
           workDir,
           retryable: true,
           retryStage: "editor",
           taskContext: run.taskContext,
           pendingMoreCycles: true,
+          nextStepIndex: i + 1,
+          workflowId: workflow.id,
+          missionStage: "review",
+          gatesOk: lastGatesOk,
         };
         opts.store.updateRun(run);
         emit(
           "awaiting_more_cycles",
           "system",
-          `Workflow paused after “${step.label || step.job}”.`,
-          { chatVisible: true, stepIndex: i },
+          `Workflow paused after “${step.label || step.job}”. Continue to run step ${i + 2}.`,
+          {
+            chatVisible: true,
+            stepIndex: i,
+            nextStepIndex: i + 1,
+            workflowId: workflow.id,
+          },
         );
         return run;
       }
     }
 
-    // Final outcome
+    // —— Stock-style final verify before changes_ready / apply ——
+    const finalPlan =
+      opts.store.getConversation(opts.conversationId)?.plan ?? null;
+
     if (changeCount > 0 && run.patchBundlePath) {
+      run.state = "verifying";
+      opts.store.updateRun(run);
+      emit("mission_stage", "orchestrator", "Mission · Verify", {
+        chatVisible: false,
+        missionStage: "verify",
+      });
+
+      if (run.testCommand && changeCount > 0) {
+        const tr2 = await runTestsInIsolation({
+          isolationPath: iso.isolationPath,
+          command: run.testCommand,
+          dataRoot: opts.dataRoot,
+        });
+        testsPassed = tr2.passed;
+        testDetail = tr2.detail;
+      }
+
+      const policy = loadPolicy(iso.isolationPath);
+      const afterVerify = await scanInventory(iso.isolationPath, policy);
+      const verifyTreeId = computeTreeId(
+        afterVerify.entries,
+        policy.version,
+        afterVerify.gitHead,
+      );
+      const frozen = run.resultTreeId || verifyTreeId;
+
+      // Soft review if no concrete review step produced one
+      const reviewForGates: ReviewResult =
+        lastReview ??
+        ({
+          status: "aligned",
+          summary: "No review step in workflow — soft-aligned for gates",
+          findings: [],
+          reviewedTreeId: frozen,
+          rawText: "",
+        } satisfies ReviewResult);
+
+      const hadReviewStep = workflow.steps.some((s) => s.job === "review");
+      // Stock parity: full final verify only when a concrete review step ran.
+      // Without review, still evaluate schema/tests/findings (no stable-hash final).
+      const { ok, gates } = evaluateGates({
+        review: reviewForGates,
+        testsPassed,
+        testDetail,
+        frozenTreeId: frozen,
+        currentTreeId: verifyTreeId,
+        reviewedTreeId: reviewForGates.reviewedTreeId || frozen,
+        finalVerify: hadReviewStep,
+      });
+      lastGates = gates;
+      lastGatesOk = ok;
+      bus.pushGates(gates, ok, { finalVerify: true });
+      emit(
+        "gates",
+        "orchestrator",
+        ok ? "All gates passed (workflow final verify)" : "Gates failed (workflow)",
+        { gates, chatVisible: true, finalVerify: true },
+      );
+
+      if (!ok && hadReviewStep) {
+        // Do not mark ready to apply when stock gates fail after concrete review
+        const synthesis = synthesizeFromBus(bus, {
+          userPrompt: opts.prompt,
+          outcome: "failed",
+          changeCount,
+          plan: finalPlan,
+          lastText,
+          reviewStatus: reviewForGates.status,
+          reviewSummary: lastReviewSummary,
+          gatesOk: false,
+          stepCount: stepOutputs.length,
+          workflowName: workflow.name,
+          mode: "workflow",
+        });
+        bus.push({
+          kind: "synthesis",
+          label: "Synthesis",
+          summary: synthesis.title,
+          data: synthesis,
+        });
+        const evidence = buildEvidenceReport({
+          runId: run.id,
+          conversationId: opts.conversationId,
+          destinationRoot: run.destinationRoot,
+          prompt: opts.prompt,
+          mode: "workflow",
+          workflowId: workflow.id,
+          workflowName: workflow.name,
+          baselineId: run.baselineId,
+          resultTreeId: run.resultTreeId,
+          isolationPath: run.isolationPath,
+          changeCount,
+          outcome: "failed",
+          state: "failed",
+          tests: { passed: testsPassed, detail: testDetail },
+          gates,
+          gatesOk: false,
+          review: {
+            status: reviewForGates.status,
+            summary: reviewForGates.summary,
+            findingCount: reviewForGates.findings.length,
+            reviewedTreeId: reviewForGates.reviewedTreeId,
+          },
+          artifacts: bus.list(),
+          synthesis,
+        });
+        const evidencePath = await writeEvidenceReport(workDir, evidence);
+        await bus.persist();
+        run.state = "failed";
+        run.outcome = "failed";
+        run.error = `Workflow gates failed: ${gates
+          .filter((g) => !g.ok)
+          .map((g) => g.name)
+          .join(", ")}`;
+        run.checkpoint = {
+          stage: "c6_gates",
+          lastEditorText: lastText,
+          lastReviewSummary,
+          changeCount,
+          patchBundlePath: run.patchBundlePath,
+          isolationPath: run.isolationPath,
+          baselineId: run.baselineId,
+          resultTreeId: run.resultTreeId,
+          blobRoot,
+          workDir,
+          evidencePath,
+          workflowId: workflow.id,
+          gatesOk: false,
+          synthesisTitle: synthesis.title,
+          missionStage: "verify",
+          retryable: true,
+          retryStage: "review",
+          taskContext: run.taskContext,
+        };
+        opts.store.updateRun(run);
+        emit("synthesis", "system", synthesis.title, {
+          chatVisible: true,
+          synthesis,
+        });
+        emit("evidence", "system", "Run evidence report written", {
+          chatVisible: false,
+          evidencePath,
+          report: evidence,
+        });
+        emit("final_reply", "system", truncate(synthesis.markdown, 400), {
+          fullText: synthesis.markdown,
+          chatVisible: true,
+          outcome: "failed",
+          synthesis,
+        });
+        emit("failed", "system", run.error, { chatVisible: true, gates });
+        return run;
+      }
+
+      // Refresh patch bundle after verify (stock parity)
+      const finalBundle = await buildPatchBundle({
+        baseline: iso.baseline,
+        isolationPath: iso.isolationPath,
+        policy,
+        blobStore: iso.blobStore,
+        runId: run.id,
+        roundId: stepOutputs.length || 1,
+      });
+      run.patchBundlePath = await writePatchBundle(finalBundle, workDir);
+      run.resultTreeId = finalBundle.resultTreeId;
+      changeCount = finalBundle.entries.length;
+
+      const synthesis = synthesizeFromBus(bus, {
+        userPrompt: opts.prompt,
+        outcome: "changes_ready",
+        changeCount,
+        plan: finalPlan,
+        lastText,
+        reviewStatus: reviewForGates.status,
+        reviewSummary: lastReviewSummary,
+        gatesOk: ok,
+        stepCount: stepOutputs.length,
+        workflowName: workflow.name,
+        mode: "workflow",
+      });
+      bus.push({
+        kind: "synthesis",
+        label: "Synthesis",
+        summary: synthesis.title,
+        data: synthesis,
+      });
+      const evidence = buildEvidenceReport({
+        runId: run.id,
+        conversationId: opts.conversationId,
+        destinationRoot: run.destinationRoot,
+        prompt: opts.prompt,
+        mode: "workflow",
+        workflowId: workflow.id,
+        workflowName: workflow.name,
+        baselineId: run.baselineId,
+        resultTreeId: run.resultTreeId,
+        isolationPath: run.isolationPath,
+        changeCount,
+        outcome: "changes_ready",
+        state: "awaiting_approval",
+        tests: { passed: testsPassed, detail: testDetail },
+        gates,
+        gatesOk: ok,
+        review: {
+          status: reviewForGates.status,
+          summary: reviewForGates.summary,
+          findingCount: reviewForGates.findings.length,
+          reviewedTreeId: reviewForGates.reviewedTreeId,
+        },
+        artifacts: bus.list(),
+        synthesis,
+      });
+      const evidencePath = await writeEvidenceReport(workDir, evidence);
+      await bus.persist();
+
       run.state = "awaiting_approval";
       run.outcome = "changes_ready";
+      run.checkpoint = {
+        stage: "c7_outcome",
+        lastEditorText: lastText,
+        lastReviewSummary,
+        changeCount,
+        patchBundlePath: run.patchBundlePath,
+        isolationPath: run.isolationPath,
+        baselineId: run.baselineId,
+        resultTreeId: run.resultTreeId,
+        blobRoot,
+        workDir,
+        evidencePath,
+        workflowId: workflow.id,
+        gatesOk: ok,
+        synthesisTitle: synthesis.title,
+        missionStage: "apply",
+        taskContext: run.taskContext,
+      };
       opts.store.updateRun(run);
+
+      emit("synthesis", "system", synthesis.title, {
+        chatVisible: true,
+        synthesis,
+      });
+      emit("evidence", "system", "Run evidence report written", {
+        chatVisible: false,
+        evidencePath,
+        report: evidence,
+      });
       emit(
         "awaiting_approval",
         "system",
@@ -598,37 +1042,32 @@ export async function executeWorkflowRun(
           chatVisible: true,
           changeCount,
           outcome: "changes_ready",
+          synthesis,
+          evidencePath,
         },
       );
-      emit("final_reply", "system", truncate(lastText, 400), {
-        fullText: lastText,
+      emit("final_reply", "system", truncate(synthesis.markdown, 400), {
+        fullText: synthesis.markdown,
         chatVisible: true,
         outcome: "changes_ready",
         changeCount,
+        synthesis,
+        plan: finalPlan,
       });
 
-      if (run.autoApply) {
+      if (run.autoApply && ok) {
         run.state = "applying";
         opts.store.updateRun(run);
         const { readPatchBundle } = await import("../patch/bundle.js");
         const bundle = await readPatchBundle(run.patchBundlePath);
-        let result = await applyPatchBundle({
+        // Stock parity: no silent force on conflict — quarantine instead
+        const result = await applyPatchBundle({
           bundle,
           destinationRoot: run.destinationRoot,
           blobStore: iso.blobStore,
           workDir,
           runId: run.id,
         });
-        if (result.status === "conflict") {
-          result = await applyPatchBundle({
-            bundle,
-            destinationRoot: run.destinationRoot,
-            blobStore: iso.blobStore,
-            workDir,
-            runId: run.id,
-            force: true,
-          });
-        }
         run.journalPath = result.journalPath;
         if (result.status === "committed") {
           finalizeSuccessfulApply(opts.store, run, { fullBundle: true });
@@ -637,28 +1076,110 @@ export async function executeWorkflowRun(
             chatVisible: true,
           });
         } else {
-          run.state = result.status === "conflict" ? "failed" : "quarantined";
-          run.outcome = run.state === "failed" ? "failed" : "quarantined";
+          run.state =
+            result.status === "conflict" ? "quarantined" : "quarantined";
+          run.outcome = "quarantined";
           run.error = result.message;
           opts.store.updateRun(run);
           emit("apply_conflict", "system", result.message, {
             chatVisible: true,
           });
         }
+      } else if (run.autoApply && !ok) {
+        emit(
+          "apply_pending",
+          "system",
+          "Auto-apply skipped — gates not clean (use Apply / Force after review)",
+          { chatVisible: true },
+        );
       }
       return run;
     }
 
+    // No file changes — still synthesize + evidence
+    const synthesis = synthesizeFromBus(bus, {
+      userPrompt: opts.prompt,
+      outcome: "answered",
+      changeCount: 0,
+      plan: finalPlan,
+      lastText,
+      reviewStatus: lastReview?.status,
+      reviewSummary: lastReviewSummary,
+      gatesOk: lastGatesOk,
+      stepCount: stepOutputs.length,
+      workflowName: workflow.name,
+      mode: "workflow",
+    });
+    bus.push({
+      kind: "synthesis",
+      label: "Synthesis",
+      summary: synthesis.title,
+      data: synthesis,
+    });
+    const evidence = buildEvidenceReport({
+      runId: run.id,
+      conversationId: opts.conversationId,
+      destinationRoot: run.destinationRoot,
+      prompt: opts.prompt,
+      mode: "workflow",
+      workflowId: workflow.id,
+      workflowName: workflow.name,
+      baselineId: run.baselineId,
+      resultTreeId: run.resultTreeId,
+      isolationPath: run.isolationPath,
+      changeCount: 0,
+      outcome: "answered",
+      state: "completed",
+      tests: { passed: testsPassed, detail: testDetail },
+      gates: lastGates,
+      gatesOk: lastGatesOk,
+      review: lastReview
+        ? {
+            status: lastReview.status,
+            summary: lastReview.summary,
+            findingCount: lastReview.findings.length,
+            reviewedTreeId: lastReview.reviewedTreeId,
+          }
+        : undefined,
+      artifacts: bus.list(),
+      synthesis,
+    });
+    const evidencePath = await writeEvidenceReport(workDir, evidence);
+    await bus.persist();
+
     run.state = "completed";
     run.outcome = "answered";
+    run.checkpoint = {
+      stage: "c7_outcome",
+      lastEditorText: lastText,
+      lastReviewSummary,
+      changeCount: 0,
+      isolationPath: run.isolationPath,
+      baselineId: run.baselineId,
+      blobRoot,
+      workDir,
+      evidencePath,
+      workflowId: workflow.id,
+      synthesisTitle: synthesis.title,
+      missionStage: "done",
+      taskContext: run.taskContext,
+    };
     opts.store.updateRun(run);
-    const finalPlan =
-      opts.store.getConversation(opts.conversationId)?.plan ?? null;
-    emit("final_reply", "system", truncate(lastText, 400), {
-      fullText: lastText,
+    emit("synthesis", "system", synthesis.title, {
+      chatVisible: true,
+      synthesis,
+    });
+    emit("evidence", "system", "Run evidence report written", {
+      chatVisible: false,
+      evidencePath,
+      report: evidence,
+    });
+    emit("final_reply", "system", truncate(synthesis.markdown, 400), {
+      fullText: synthesis.markdown,
       chatVisible: true,
       outcome: "answered",
       plan: finalPlan,
+      synthesis,
     });
     emit(
       "completed",
@@ -666,7 +1187,7 @@ export async function executeWorkflowRun(
       finalPlan?.tickets?.length
         ? `Workflow completed · ${finalPlan.tickets.length} ticket(s) on the board`
         : "Workflow completed (no file changes to apply)",
-      { chatVisible: true, plan: finalPlan },
+      { chatVisible: true, plan: finalPlan, synthesis },
     );
     return run;
   } catch (e) {

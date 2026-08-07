@@ -120,6 +120,9 @@ const PIPELINE_KINDS = new Set([
   "mode",
   "awaiting_approval",
   "awaiting_permission",
+  "synthesis",
+  "gates",
+  "workflow_start",
 ]);
 
 const TOKEN_LS_KEY = "unichat.apiToken";
@@ -2259,10 +2262,26 @@ function renderRunSummary(runs = [], events = []) {
   } else if (run.state === "awaiting_more_cycles") {
     icon.classList.add("warning");
     icon.textContent = "!";
-    title.textContent = "Review needs another pass";
-    subtitle.textContent = `Reached ${run.currentRound || run.maxRounds || "the"} review rounds`;
-    state.classList.add("warning");
-    state.textContent = "Needs approval";
+    if (run.checkpoint?.workflowId) {
+      title.textContent = "Workflow paused";
+      subtitle.textContent = run.error ||
+        `Continue from step ${(run.checkpoint.nextStepIndex ?? 0) + 1}`;
+      state.classList.add("warning");
+      state.textContent = "Continue workflow";
+      if ($("btn-more-cycles"))
+        $("btn-more-cycles").textContent = "Continue workflow";
+    } else {
+      title.textContent = "Review needs another pass";
+      subtitle.textContent = `Reached ${run.currentRound || run.maxRounds || "the"} review rounds`;
+      state.classList.add("warning");
+      state.textContent = "Needs approval";
+      if ($("btn-more-cycles"))
+        $("btn-more-cycles").textContent = "Continue review";
+    }
+  } else if (run.checkpoint?.synthesisTitle && (outcome === "answered" || outcome === "no_changes" || outcome === "applied")) {
+    title.textContent = run.checkpoint.synthesisTitle;
+    subtitle.textContent = "Single synthesized outcome · evidence report available";
+    state.textContent = statusForRun(run);
   } else if (run.state === "failed" || run.state === "quarantined") {
     icon.classList.add("error");
     icon.textContent = "!";
@@ -2390,6 +2409,16 @@ async function consumeRunStream(res, root) {
         if (ev.kind === "workflow_step" || ev.kind === "agent_session") {
           // Surface handoff / session reuse in process + activity
           if (ev.summary) $("activity-label").textContent = ev.summary;
+        }
+        if (ev.kind === "synthesis" && ev.payload?.synthesis) {
+          const s = ev.payload.synthesis;
+          if ($("run-summary-title")) $("run-summary-title").textContent = s.title || "Synthesis";
+          if ($("run-summary-subtitle"))
+            $("run-summary-subtitle").textContent = s.summary || "";
+          if ($("run-summary")) $("run-summary").hidden = false;
+        }
+        if (ev.kind === "mission_stage" && ev.summary) {
+          $("activity-label").textContent = ev.summary;
         }
         const stageInfo = stageFromEvent(ev);
         if (stageInfo) {
@@ -2681,29 +2710,53 @@ function hideLiveStageIdle() {
 function stageFromEvent(ev) {
   const k = ev?.kind || "";
   const map = {
-    isolated: ["Isolating workspace", "working", "isolating"],
-    isolation_reused: ["Reusing isolation", "working", "isolating"],
-    edit_start: ["Editing", "working", "editing"],
+    isolated: ["Isolate", "working", "isolating"],
+    isolation_reused: ["Isolate (resume)", "working", "isolating"],
+    edit_start: ["Edit", "working", "editing"],
     edit_done: ["Edit complete", "working", "editing"],
-    testing: ["Running tests", "working", "testing"],
-    review_start: ["Reviewing", "working", "reviewing"],
+    testing: ["Test", "working", "testing"],
+    review_start: ["Review", "working", "reviewing"],
     review_done: ["Review complete", "working", "reviewing"],
-    handoff: ["Agent handoff", "working", "revising"],
-    revising: ["Revising", "working", "revising"],
-    awaiting_approval: ["Ready to apply", "wait", "awaiting_approval"],
-    awaiting_permission: ["Waiting for permission", "wait", null],
-    awaiting_more_cycles: ["Max rounds — continue?", "wait", null],
-    apply_start: ["Applying…", "working", "awaiting_approval"],
+    handoff: ["Handoff", "working", "revising"],
+    revising: ["Revise", "working", "revising"],
+    awaiting_approval: ["Apply ready", "wait", "awaiting_approval"],
+    awaiting_permission: ["Permission", "wait", null],
+    awaiting_more_cycles: ["Paused — continue?", "wait", null],
+    apply_start: ["Apply", "working", "awaiting_approval"],
     apply_done: ["Applied", "done", "awaiting_approval"],
-    completed: ["Completed", "done", null],
+    completed: ["Done", "done", null],
     failed: ["Failed", "error", null],
     cancelled: ["Cancelled", "error", null],
     quarantined: ["Quarantined", "error", null],
-    clarify: ["Clarifying requirements", "wait", null],
+    clarify: ["Clarify", "wait", null],
     plan_ready: ["Plan ready", "done", null],
-    plan_review_start: ["Reviewing plan", "working", "reviewing"],
+    plan_review_start: ["Review plan", "working", "reviewing"],
     plan_review_done: ["Plan review done", "working", "reviewing"],
-    ticket_progress: ["Ticket progress", "working", "editing"],
+    ticket_progress: ["Ticket", "working", "editing"],
+    workflow_start: ["Workflow", "working", null],
+    workflow_step: [
+      ev?.payload?.missionLabel
+        ? `Mission · ${ev.payload.missionLabel}`
+        : ev?.summary || "Workflow step",
+      "working",
+      null,
+    ],
+    mission_stage: [
+      ev?.summary || `Mission · ${ev?.payload?.missionStage || ""}`,
+      "working",
+      null,
+    ],
+    synthesis: ["Synthesis", "done", null],
+    evidence: ["Evidence report", "done", null],
+    gates: [
+      String(ev?.summary || "").toLowerCase().includes("fail")
+        ? "Gates failed"
+        : "Gates",
+      String(ev?.summary || "").toLowerCase().includes("fail")
+        ? "error"
+        : "working",
+      null,
+    ],
   };
   if (map[k]) return map[k];
   if (ev?.summary) return [ev.summary, "working", null];
@@ -3018,13 +3071,58 @@ function refreshRightPanelFromRuns(runs) {
     if (!latest) {
       checks.innerHTML = `<li class="muted">Gates and stage status appear during a run</li>`;
     } else {
+      const cp = latest.checkpoint || {};
+      const mission = cp.missionStage || "";
+      const gatesOk = cp.gatesOk;
+      const synth = cp.synthesisTitle || "";
       checks.innerHTML = `
         <li><span class="check-dot"></span> State: ${escapeHtml(latest.state)}</li>
         <li><span class="check-dot"></span> Outcome: ${escapeHtml(latest.outcome || "—")}</li>
+        <li><span class="check-dot"></span> Mission: ${escapeHtml(mission || "—")}</li>
         <li><span class="check-dot"></span> Round: ${escapeHtml(String(latest.currentRound || 0))}/${escapeHtml(String(latest.maxRounds || "—"))}</li>
+        <li><span class="check-dot ${gatesOk === true ? "ok" : gatesOk === false ? "fail" : ""}"></span> Gates: ${
+          gatesOk === true ? "passed" : gatesOk === false ? "failed" : "—"
+        }</li>
+        ${synth ? `<li><span class="check-dot"></span> Synthesis: ${escapeHtml(synth)}</li>` : ""}
+        ${
+          cp.evidencePath || latest.id
+            ? `<li><button type="button" class="linkish" id="btn-open-evidence">Open evidence report</button></li>`
+            : ""
+        }
         ${latest.error ? `<li class="check-fail">${escapeHtml(latest.error)}</li>` : ""}
       `;
+      checks.querySelector("#btn-open-evidence")?.addEventListener("click", () => {
+        openEvidenceReport(latest.id);
+      });
     }
+  }
+}
+
+async function openEvidenceReport(runId) {
+  if (!runId) return;
+  try {
+    const res = await api(`/api/runs/${runId}/report`);
+    const report = res.report || res;
+    const pre = document.createElement("pre");
+    pre.className = "evidence-modal-body";
+    pre.textContent = JSON.stringify(report, null, 2);
+    const wrap = document.createElement("div");
+    wrap.className = "modal";
+    wrap.innerHTML = `<div class="modal-card evidence-card">
+      <h3>Evidence report</h3>
+      <p class="muted">Auditable gates, tree ids, artifacts — not model claims alone.</p>
+      <div class="evidence-scroll"></div>
+      <button type="button" class="secondary" id="evidence-close">Close</button>
+    </div>`;
+    wrap.querySelector(".evidence-scroll")?.appendChild(pre);
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.querySelector("#evidence-close")?.addEventListener("click", close);
+    wrap.addEventListener("click", (e) => {
+      if (e.target === wrap) close();
+    });
+  } catch (e) {
+    $("status").textContent = e.message || String(e);
   }
 }
 

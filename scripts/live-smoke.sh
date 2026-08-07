@@ -28,6 +28,9 @@ run_probe() {
 run_probe grok
 run_probe codex
 
+echo "--- reliability pack (offline) ---"
+npx tsx src/cli.ts reliability
+
 echo "--- unit/e2e contracts ---"
 npm test
 

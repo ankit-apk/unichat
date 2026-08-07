@@ -3420,3 +3420,48 @@ button.btn-block {
     display: none;
   }
 }
+
+/* —— Evidence report modal + checks —— */
+.evidence-card {
+  max-width: min(720px, 94vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+.evidence-scroll {
+  overflow: auto;
+  flex: 1;
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.evidence-modal-body {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-soft);
+}
+.checks-list .check-dot.ok {
+  background: #3d9a6a;
+}
+.checks-list .check-dot.fail {
+  background: #c45c5c;
+}
+button.linkish {
+  background: none;
+  border: none;
+  color: var(--accent-400);
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+button.linkish:hover {
+  color: var(--text);
+}

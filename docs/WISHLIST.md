@@ -2,6 +2,8 @@
 
 Captured product ideas — not scheduled. When picking one up, turn it into a short decision/spec before coding.
 
+**Status (2026-08-07):** Items **1–14** largely shipped in product (modes, models chrome, diff viewer, plan/tickets, git chip, personas/workflows, Super-inspired shell). See [STRATEGY.md](STRATEGY.md) for production 0.2 (synthesis, evidence, stock gates on workflow). Remaining wishlist is polish + phase 10 parallel isolations.
+
 ---
 
 ## 1. Select mode (speed vs full pipeline)

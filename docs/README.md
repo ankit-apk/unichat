@@ -7,15 +7,15 @@ Canonical product and engineering docs for UniChat. Start with [`../AGENTS.md`](
 | Document | Description |
 |----------|-------------|
 | [MEMORY.md](MEMORY.md) | Working memory: current status, compact chronology pointer, open items |
+| [STRATEGY.md](STRATEGY.md) | Production OSS north star, freeze list, competitive map, 0.2 DoD |
 | [DESIGN.md](DESIGN.md) | Closed design: isolation, patch, apply, gates, persistence, security |
 | [ACP.md](ACP.md) | Agent Client Protocol integration (Grok, Codex, others) |
 | [AGENTIC_PLAN.md](AGENTIC_PLAN.md) | Phased implementation plan and exit criteria |
 | [DECISIONS.md](DECISIONS.md) | Decision log: rejected approaches and why |
 | [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md) | Checkpoints, retry, sticky sessions, agent handoff |
 | [STABILIZATION.md](STABILIZATION.md) | Product stabilization: auth, sandbox, recovery, E2E contracts |
-| [WISHLIST.md](WISHLIST.md) | Product wishlist (remaining: personas + workflows #15) |
+| [WISHLIST.md](WISHLIST.md) | Product wishlist (personas + workflows shipped; residual polish) |
 | [OPEN_SOURCE.md](OPEN_SOURCE.md) | OSS hygiene scan, publish notes, residual risks |
-| [STABILIZATION.md](STABILIZATION.md) | (also above) product stabilization audit |
 
 Also at repo root: [COMPAT.md](../COMPAT.md), [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [CHANGELOG.md](../CHANGELOG.md), [LICENSE](../LICENSE).
 
@@ -29,14 +29,15 @@ Also at repo root: [COMPAT.md](../COMPAT.md), [SECURITY.md](../SECURITY.md), [CO
 
 1. [`AGENTS.md`](../AGENTS.md) — hard invariants (do not violate)  
 2. [DESIGN.md](DESIGN.md) — full model  
-3. [STABILIZATION.md](STABILIZATION.md) — what is implemented for local-safe operation  
-4. [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md) — checkpoints / retry / sessions  
-5. [AGENTIC_PLAN.md](AGENTIC_PLAN.md) — phases and remaining work  
-6. [ACP.md](ACP.md) — protocol details  
-7. [DECISIONS.md](DECISIONS.md) — history of corrections  
-8. [WISHLIST.md](WISHLIST.md) — optional product ideas  
-9. [MEMORY.md](MEMORY.md) — current snapshot / open items  
+3. [STRATEGY.md](STRATEGY.md) — production wedge vs Super / peers, 0.2 DoD  
+4. [STABILIZATION.md](STABILIZATION.md) — what is implemented for local-safe operation  
+5. [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md) — checkpoints / retry / sessions  
+6. [AGENTIC_PLAN.md](AGENTIC_PLAN.md) — phases and remaining work  
+7. [ACP.md](ACP.md) — protocol details  
+8. [DECISIONS.md](DECISIONS.md) — history of corrections  
+9. [WISHLIST.md](WISHLIST.md) — optional product ideas  
+10. [MEMORY.md](MEMORY.md) — current snapshot / open items  
 
 ## Status
 
-Design is **closed**. Core implementation covers phases **0–9** (harness through UI timeline). Wishlist UX 1–14 largely shipped; remaining product wishlist centers on **personas + custom workflows** (#15). Registry/parallel multi-isolation still open. See [MEMORY.md](MEMORY.md) and [WISHLIST.md](WISHLIST.md).
+Design is **closed**. Core implementation covers phases **0–9**. Personas/workflows shipped. **0.2 control-plane pack** (synthesis, evidence, stock gates on workflow, reliability) is in tree — see [STRATEGY.md](STRATEGY.md). Registry/parallel multi-isolation still open.

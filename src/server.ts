@@ -982,6 +982,35 @@ export async function startServer(opts: {
     }
   });
 
+  /** Evidence / run report (durable audit JSON). */
+  app.get("/api/runs/:id/report", async (req, res) => {
+    try {
+      const run = store.getRun(req.params.id!);
+      if (!run) {
+        res.status(404).json({ error: "run not found" });
+        return;
+      }
+      const workDir =
+        run.checkpoint?.workDir ||
+        path.join(opts.dataRoot, "runs", run.id);
+      const { readEvidenceReport } = await import("./orchestrator/evidence.js");
+      const report = await readEvidenceReport(workDir);
+      if (!report) {
+        res.status(404).json({
+          error: "No evidence report for this run yet",
+          runId: run.id,
+          hint: "Reports are written at synthesis / final gates",
+        });
+        return;
+      }
+      res.json({ runId: run.id, report, evidencePath: run.checkpoint?.evidencePath });
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
   /** User approved more revision cycles after maxRounds pause. */
   app.post("/api/runs/:id/more-cycles", async (req, res) => {
     const body = (req.body ?? {}) as { additionalRounds?: number };

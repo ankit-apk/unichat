@@ -313,3 +313,13 @@ Record of architectural decisions and rejected approaches. Newest first within e
 **Why:** Forced N-round loops waste cost; agents should signal `approve` vs `request_revision`.
 
 **Status:** Accepted. Spec: [PIPELINE_STRATEGY.md](./PIPELINE_STRATEGY.md).
+
+---
+
+## D032 — Control plane wedge (not Super clone); synthesis + evidence
+
+**Decision:** UniChat competes as an open-source **gated multi-agent control plane** (isolation, concrete review, deterministic gates, journaled apply, durable evidence), not as a parallel worktree IDE (Super.engineering-class). Freeze: persona chrome-as-product, auto-apply default, fancy workflow graphs until reliability. Ship artifact bus, synthesis (one user outcome), run evidence reports, and stock-style gates on the workflow path. Parallel writers only on **separate** isolations.
+
+**Why:** Super-class products win on concurrent cockpit UX; UniChat’s unique trust surface is apply safety + audit. Duplicating parallel IDE without that trust is a dead end for OSS positioning.
+
+**Status:** Accepted. Spec: [STRATEGY.md](./STRATEGY.md).

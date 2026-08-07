@@ -14,9 +14,11 @@ UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestr
 - **Concrete-state review** — Codex reviews the real isolation tree + patch, not a plan-only narrative
 - **Deterministic gates** (stable hash, tests, verify) — not “both models said OK”
 - **Journaled, recoverable apply** with lock, rollback bundle, destination verify, quarantine on ambiguity
-- **Modes:** Auto, Ask, Change, Plan, Implement (ticket-driven follow-on from Plan)
+- **Modes:** Auto, Ask, Change, Plan, Implement, **Workflow** (multi-persona steps)
+- **Synthesis + evidence** — multi-step runs collapse to one outcome; durable `run-report.json` (gates, tree ids, artifacts)
 - **Web UI + CLI** with conversation history (SQLite), selective apply, permissions, cancel
 - **Local-first safety:** loopback bind, API token, optional OS sandbox (macOS seatbelt / Linux bwrap)
+- **Not a Super.engineering clone** — parallel IDE UX is optional chrome; product truth is gated apply ([docs/STRATEGY.md](docs/STRATEGY.md))
 
 ## Architecture
 
@@ -84,6 +86,21 @@ npx tsx src/cli.ts serve --port 8787
 
 After build: `node dist/cli.js serve --port 8787` (or `npm start` with args).
 
+### Reliability (offline, no models)
+
+```bash
+npm run reliability   # gates, synthesis, evidence, parallel-isolation guard
+npm run smoke         # reliability + unit tests + typecheck (+ live probes if installed)
+```
+
+Evidence for a finished run:
+
+```bash
+# via API while serve is up
+curl -H "Authorization: Bearer $(cat ~/.unichat/api-token)" \
+  http://127.0.0.1:8787/api/runs/<runId>/report
+```
+
 Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 
 ## Modes
@@ -95,6 +112,7 @@ Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 | **Change** | Full edit → test → review → gates → apply path (optional skip second-agent review via settings) |
 | **Plan** | Read-only structured plan (goals, risks, steps, tickets); optional second-agent RO critique |
 | **Implement** | Execute queued tickets from a stored plan (not an ambient default mode) |
+| **Workflow** | User-defined multi-persona steps (plan / review / edit…) with structured handoff + stock gates |
 
 Legacy aliases: `full` → change; `fast` → change with skip-review.
 
@@ -156,6 +174,7 @@ Server binds to **127.0.0.1** by default. Token is printed on serve when auth is
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Decision log |
 | [docs/PIPELINE_STRATEGY.md](docs/PIPELINE_STRATEGY.md) | Checkpoints, retry, sticky sessions |
 | [docs/STABILIZATION.md](docs/STABILIZATION.md) | Auth, sandbox, recovery, contracts |
+| [docs/STRATEGY.md](docs/STRATEGY.md) | Production OSS north star, freeze list, 0.2 DoD |
 | [docs/WISHLIST.md](docs/WISHLIST.md) | Product wishlist |
 | [docs/MEMORY.md](docs/MEMORY.md) | Working memory / chronology |
 | [COMPAT.md](COMPAT.md) | Version pins and probe matrix |
