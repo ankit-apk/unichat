@@ -492,9 +492,9 @@ function setEmptyTimeline(root) {
     <div class="timeline-empty">
       <div class="empty-icon">✦</div>
       <h3>Start a chat</h3>
-      <p>Use the mode tabs: Ask → Plan → Execute. Your project is safe until you Apply.</p>
+      <p>Auto routes for you. Switch mode in the composer when you need Ask, Plan, or Execute. Work stays isolated until Apply.</p>
       <div class="empty-suggestions">
-        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Ask about codebase</button>
+        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Explain codebase</button>
         <button type="button" class="empty-suggestion" data-mode="plan" data-suggestion="Make a plan for ">Create a plan</button>
         <button type="button" class="empty-suggestion" data-mode="execute" data-suggestion="">Execute next ticket</button>
         <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Investigate a bug in ">Investigate a bug</button>
@@ -667,10 +667,13 @@ function setActiveFolder(folder, { persistLocal = true, syncInputs = true } = {}
       ? "Protected · click to change"
       : "Click to set folder";
   }
-  if (!currentConversationId && $("conv-meta")) {
-    $("conv-meta").textContent = activeFolder
-      ? projectName || "Project"
-      : "No project selected";
+  if (!currentConversationId) {
+    updateBreadcrumb(projectName || "No project", "New conversation");
+  } else {
+    updateBreadcrumb(
+      projectName || "No project",
+      $("breadcrumb-conv")?.textContent || $("conv-title")?.textContent || "Chat",
+    );
   }
   updateProjectBarHint();
   refreshGitStatus();
@@ -715,7 +718,6 @@ async function rememberFolder(folder) {
     });
     appSettings = ensureAgents(await res.json());
     if ($("set-folder")) $("set-folder").value = f;
-    if ($("set-folder-ws")) $("set-folder-ws").value = f;
     $("project-bar-hint").textContent = "Saved as default";
   } catch {
     // localStorage still holds it even if API is down
@@ -736,8 +738,7 @@ async function loadSettingsIntoForm() {
   }
   settingsDirty = false;
   const p = appSettings.pipeline;
-  $("set-folder").value = p.defaultFolder || activeFolder || "";
-  $("set-folder-ws").value = p.defaultFolder || activeFolder || "";
+  if ($("set-folder")) $("set-folder").value = p.defaultFolder || activeFolder || "";
   $("set-baseline").value = p.defaultBaselineMode || "include_local";
   $("set-test-cmd").value = p.defaultTestCommand || "";
   $("set-auto-apply").checked = !!p.autoApplyDefault;
@@ -995,7 +996,7 @@ function collectSettingsFromForm() {
       catalog: a.catalog,
     };
   });
-  const folder = $("set-folder").value.trim() || $("set-folder-ws").value.trim();
+  const folder = ($("set-folder")?.value || "").trim();
   return {
     pipeline: {
       editorAgentId: $("set-editor").value,
@@ -1294,7 +1295,7 @@ function fillWorkflowSelect() {
   const prev = sel.value;
   const wfs = appSettings?.workflows || [];
   sel.innerHTML =
-    `<option value="">Default (recommended)</option>` +
+    `<option value="">Default pipeline</option>` +
     wfs
       .map(
         (w) =>
@@ -1305,6 +1306,7 @@ function fillWorkflowSelect() {
   else if (appSettings?.pipeline?.defaultWorkflowId) {
     sel.value = appSettings.pipeline.defaultWorkflowId;
   }
+  updateComposerChrome(chatMode);
 }
 
 function normalizeMode(m) {
@@ -1315,32 +1317,121 @@ function normalizeMode(m) {
   return "auto";
 }
 
-const MODE_CHIP_LABELS = {
-  auto: "Auto",
-  ask: "Ask",
-  plan: "Plan",
-  tickets: "Tickets",
-  execute: "Execute",
-  workflow: "Workflow",
-};
-
-/** Sync composer chip + advanced options with active mode */
+/** Contextual mode options + safety line (chat-first chrome). */
 function updateComposerChrome(mode) {
   const m = normalizeMode(mode || chatMode || "auto");
-  const chip = $("composer-mode-chip");
-  if (chip) chip.textContent = MODE_CHIP_LABELS[m] || m;
+  const ticketCount = currentPlan?.tickets?.length || 0;
+  const workflowCount = (appSettings?.workflows || []).length;
+  const ticketsOpt = $("mode-opt-tickets");
+  const workflowOpt = $("mode-opt-workflow");
+  const showTickets =
+    ticketCount > 0 || m === "tickets" || m === "plan";
+  const showWorkflow = workflowCount > 0 || m === "workflow";
+  if (ticketsOpt) ticketsOpt.hidden = !showTickets;
+  if (workflowOpt) workflowOpt.hidden = !showWorkflow;
+  const wfControl = $("workflow-control");
+  if (wfControl) {
+    // Show workflow picker only when mode is Workflow or a recipe is already selected
+    const recipeOn = Boolean($("chat-workflow")?.value);
+    wfControl.hidden = !(showWorkflow && (m === "workflow" || recipeOn));
+  }
   const planWrap = $("opt-plan-review-wrap");
   const askWrap = $("opt-ask-review-wrap");
   if (planWrap) planWrap.hidden = !(m === "plan" || m === "auto");
   if (askWrap) askWrap.hidden = !(m === "ask" || m === "auto");
-  const note = $("isolation-note");
-  if (note) {
-    if (m === "ask") note.textContent = "Ask is read-only — nothing changes on disk";
-    else if (m === "plan") note.textContent = "Plan drafts tickets — Approve before Execute";
-    else if (m === "tickets") note.textContent = "Tickets mode edits the board only";
-    else if (m === "execute") note.textContent = "Execute works in isolation — Apply when ready";
-    else note.textContent = "Edits stay isolated until you Apply";
+  updateSafetyState(m, null, running);
+}
+
+function updateSafetyState(mode, run, isRunning = false) {
+  const m = normalizeMode(mode || chatMode || "auto");
+  let label = "Ready";
+  let kind = "ready";
+  if (isRunning) {
+    label = "Working in isolation";
+    kind = "working";
+  } else if (
+    run?.outcome === "applied" ||
+    (run?.state === "completed" && run?.outcome === "applied")
+  ) {
+    label = "Applied";
+    kind = "applied";
+  } else if (
+    run?.outcome === "changes_ready" ||
+    run?.state === "awaiting_approval"
+  ) {
+    label = "Ready to apply";
+    kind = "apply";
+  } else if (
+    run?.state === "failed" ||
+    run?.state === "quarantined" ||
+    run?.outcome === "failed" ||
+    run?.outcome === "quarantined"
+  ) {
+    label = "Needs attention";
+    kind = "error";
+  } else if (
+    run?.state === "awaiting_more_cycles" ||
+    run?.state === "awaiting_permission"
+  ) {
+    label = "Paused — action needed";
+    kind = "paused";
+  } else if (m === "ask" || m === "plan" || m === "tickets") {
+    label = "Read-only";
+    kind = "readonly";
+  } else if (m === "execute" || m === "workflow") {
+    label = "Isolated until Apply";
+    kind = "isolation";
   }
+  const el = $("safety-state");
+  if (el) {
+    el.textContent = label;
+    el.dataset.kind = kind;
+  }
+  const bar = $("status-bar-safety");
+  if (bar) {
+    bar.textContent = label;
+    bar.dataset.kind = kind;
+  }
+  const note = $("isolation-note");
+  if (note) note.textContent = label;
+}
+
+function setRunActionVisibility(opts) {
+  const map = {
+    "btn-approve-plan": opts.approvePlan,
+    "btn-request-plan-changes": opts.requestChanges,
+    "btn-execute-next": opts.executeNext,
+    "btn-diff": opts.reviewChanges,
+    "btn-apply": opts.apply,
+    "btn-force-apply": opts.forceApply,
+    "btn-retry": opts.retry,
+    "btn-more-cycles": opts.continueReview,
+  };
+  for (const [id, show] of Object.entries(map)) {
+    const el = $(id);
+    if (!el) continue;
+    el.hidden = !show;
+    if ("disabled" in el) el.disabled = !show;
+  }
+}
+
+function updateBreadcrumb(projectName, convTitle) {
+  if ($("breadcrumb-project"))
+    $("breadcrumb-project").textContent = projectName || "No project";
+  if ($("breadcrumb-conv"))
+    $("breadcrumb-conv").textContent = convTitle || "New conversation";
+  if ($("conv-meta")) $("conv-meta").textContent = projectName || "";
+  if ($("conv-title")) $("conv-title").textContent = convTitle || "New conversation";
+}
+
+function updateDiffSelectionUi() {
+  const checks = document.querySelectorAll(".diff-file-check");
+  const total = checks.length;
+  const selected = [...checks].filter((c) => c.checked).length;
+  const countEl = $("diff-selected-count");
+  if (countEl) countEl.textContent = `${selected} of ${total} selected`;
+  const applySel = $("btn-apply-selected");
+  if (applySel) applySel.disabled = selected === 0 || !lastAwaitingRunId;
 }
 
 function renderAgentContext(ctx) {
@@ -1713,6 +1804,10 @@ function paintDiffFileList(filter = "") {
   fileList.querySelectorAll(".diff-file-btn").forEach((btn) => {
     btn.addEventListener("click", () => selectDiffFile(btn.getAttribute("data-path")));
   });
+  fileList.querySelectorAll(".diff-file-check").forEach((c) => {
+    c.addEventListener("change", () => updateDiffSelectionUi());
+  });
+  updateDiffSelectionUi();
 }
 
 function selectDiffFile(path) {
@@ -1956,21 +2051,24 @@ async function selectConversation(id) {
   showProcessDetails = false;
   const res = await api(`/api/conversations/${id}`);
   const data = await res.json();
-  $("conv-title").textContent = data.conversation.title;
   const rootPath = data.conversation.roots?.[0]?.path || "";
   const projectName = rootPath
     ? rootPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop()
-    : "No project selected";
-  $("conv-meta").textContent = projectName;
+    : "No project";
+  updateBreadcrumb(projectName, data.conversation.title || "Chat");
   // Conversation keeps its own project path; no re-prompt.
   if (rootPath) setActiveFolder(rootPath, { persistLocal: true });
   if (data.agentContext) renderAgentContext(data.agentContext);
   if (data.conversation.mode && $("chat-mode")) {
-    $("chat-mode").value = normalizeMode(data.conversation.mode);
-    chatMode = normalizeMode(data.conversation.mode);
+    const nm = normalizeMode(data.conversation.mode);
+    // Ensure contextual options visible before setting value
+    chatMode = nm;
+    updateComposerChrome(nm);
+    $("chat-mode").value = nm;
     renderAgentContext(data.agentContext || agentContext);
   }
   syncSessionTabs(chatMode);
+  updateSafetyState(chatMode, data.runs?.[0], false);
   updateStatusBar();
   renderTicketBoard(data.conversation.plan);
   refreshRightPanelFromRuns(data.runs);
@@ -2048,17 +2146,28 @@ $("btn-new").onclick = () => {
     readStoredFolder() ||
     activeFolder;
   setActiveFolder(folder, { persistLocal: false });
-  $("conv-title").textContent = "New conversation";
-  $("conv-meta").textContent = folder
+  const pn = folder
     ? folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop()
-    : "No project selected";
+    : "No project";
+  updateBreadcrumb(pn, "New conversation");
   setEmptyTimeline($("timeline"));
   renderTicketBoard(null);
   renderRunSummary([], []);
+  setRunActionVisibility({
+    approvePlan: false,
+    requestChanges: false,
+    executeNext: false,
+    reviewChanges: false,
+    apply: false,
+    forceApply: false,
+    retry: false,
+    continueReview: false,
+  });
   if ($("diff-panel")) $("diff-panel").hidden = true;
   clearComposerPrompt();
-  $("status").textContent = "";
+  setStatus("");
   updateProcessUI(false);
+  updateSafetyState(chatMode || "auto", null, false);
   loadConversations();
 };
 
@@ -2095,7 +2204,7 @@ document.querySelectorAll(".settings-nav").forEach((btn) => {
 
 $("btn-settings-save").onclick = () => saveSettings();
 
-["set-folder", "set-folder-ws", "set-baseline", "set-test-cmd", "set-auto-apply", "set-editor", "set-reviewer", "set-max-rounds", "set-default-mode", "set-skip-review", "set-auto-approve-perms"].forEach((id) => {
+["set-folder", "set-baseline", "set-test-cmd", "set-auto-apply", "set-editor", "set-reviewer", "set-max-rounds", "set-default-mode", "set-skip-review", "set-auto-approve-perms"].forEach((id) => {
   const el = $(id);
   if (!el) return;
   el.addEventListener("change", markDirty);
@@ -2187,12 +2296,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Keep folder fields in sync
-$("set-folder")?.addEventListener("input", () => {
-  if ($("set-folder-ws")) $("set-folder-ws").value = $("set-folder").value;
-});
-$("set-folder-ws")?.addEventListener("input", () => {
-  if ($("set-folder")) $("set-folder").value = $("set-folder-ws").value;
-});
+
 
 async function sendPrompt(extra = {}) {
   if (running) return;
@@ -2250,9 +2354,17 @@ async function sendPrompt(extra = {}) {
     $("conversation-state").className = "conversation-state warning";
     $("conversation-state").textContent = "Working";
   }
-  $("status").textContent = "Sending…";
+  updateSafetyState(chatMode, null, true);
+  updateBreadcrumb(
+    $("breadcrumb-project")?.textContent || "Project",
+    (prompt || "").slice(0, 80) || "Chat",
+  );
+  setStatus("Sending…");
   $("btn-run").disabled = true;
-  if ($("btn-stop")) $("btn-stop").disabled = false;
+  if ($("btn-stop")) {
+    $("btn-stop").hidden = false;
+    $("btn-stop").disabled = false;
+  }
 
   try {
     if (!apiToken) await ensureApiToken();
@@ -2488,11 +2600,36 @@ function renderRunSummary(runs = [], events = []) {
     .join("");
 
   card.hidden = false;
-  $("btn-show-process").hidden = processEvents.length === 0;
-  $("btn-diff").disabled = !run.patchBundlePath || changeCount === 0;
-  $("btn-apply").disabled = run.state !== "awaiting_approval";
-  $("btn-retry").disabled = !(run.state === "failed" || run.state === "quarantined");
-  $("btn-more-cycles").disabled = run.state !== "awaiting_more_cycles";
+  if ($("btn-show-process"))
+    $("btn-show-process").hidden = processEvents.length === 0;
+
+  const conflict =
+    (run.state === "failed" || run.state === "quarantined") &&
+    /conflict/i.test(run.error || "");
+  const hasPatch = Boolean(run.patchBundlePath) && changeCount > 0;
+  const awaiting =
+    run.state === "awaiting_approval" || outcome === "changes_ready";
+  const draftPlan =
+    currentPlan?.tickets?.length &&
+    (currentPlan.approvalStatus || "draft") !== "approved";
+  const approvedPlan =
+    currentPlan?.tickets?.length && currentPlan.approvalStatus === "approved";
+
+  setRunActionVisibility({
+    approvePlan: Boolean(draftPlan),
+    requestChanges: Boolean(draftPlan),
+    executeNext: Boolean(currentPlan?.tickets?.length && (approvedPlan || draftPlan)),
+    reviewChanges: hasPatch || awaiting,
+    apply: awaiting,
+    forceApply: conflict,
+    retry:
+      run.state === "failed" ||
+      run.state === "quarantined" ||
+      run.state === "awaiting_permission",
+    continueReview: run.state === "awaiting_more_cycles",
+  });
+  updateSafetyState(mode, run, false);
+  updateComposerChrome(mode);
 }
 
 $("btn-stop")?.addEventListener("click", async () => {
@@ -2630,17 +2767,28 @@ async function consumeRunStream(res, root) {
       }
       if (msg.type === "done") {
         activeRunId = null;
-        if ($("btn-stop")) $("btn-stop").disabled = true;
-        $("status").textContent = statusForRun(msg.run);
+        if ($("btn-stop")) {
+          $("btn-stop").disabled = true;
+          $("btn-stop").hidden = true;
+        }
+        setStatus(statusForRun(msg.run) || "Done");
         notifyForRun(msg.run);
         hideLiveStageIdle();
         // Refresh Checks + title from latest run
         if (msg.run) {
           refreshRightPanelFromRuns([msg.run]);
-          if ($("conv-title") && msg.run.prompt) {
-            $("conv-title").textContent = msg.run.prompt.slice(0, 100);
+          if (msg.run.prompt) {
+            updateBreadcrumb(
+              $("breadcrumb-project")?.textContent || "Project",
+              msg.run.prompt.slice(0, 80),
+            );
           }
           renderRunSummary([msg.run], processEvents);
+          updateSafetyState(
+            msg.run.taskContext?.mode || chatMode,
+            msg.run,
+            false,
+          );
         }
         if (msg.run?.id) {
           lastDiffRunId = msg.run.id;
@@ -2717,14 +2865,24 @@ $("btn-apply") &&
   ($("btn-apply").onclick = () => applyRun(undefined, false));
 
 $("btn-force-apply")?.addEventListener("click", () => {
+  // Force only for conflict recovery — never empty-selection apply-all
   const paths = selectedDiffPaths();
-  applyRun(paths.length ? paths : undefined, true);
+  if ($("diff-panel") && !$("diff-panel").hidden) {
+    if (!paths.length) {
+      setStatus("Select at least one file to force-apply");
+      return;
+    }
+    applyRun(paths, true);
+    return;
+  }
+  applyRun(undefined, true);
 });
 
 $("btn-apply-selected")?.addEventListener("click", () => {
   const paths = selectedDiffPaths();
   if (!paths.length) {
-    $("status").textContent = "Select at least one file to apply";
+    setStatus("Select at least one file to apply");
+    updateDiffSelectionUi();
     return;
   }
   applyRun(paths, false);
@@ -2736,7 +2894,18 @@ $("btn-select-all-diff")?.addEventListener("click", () => {
     .forEach((c) => {
       c.checked = true;
     });
+  updateDiffSelectionUi();
 });
+
+function setStatus(msg) {
+  if ($("status")) $("status").textContent = msg;
+  const safety = $("safety-state");
+  if (safety && msg) {
+    // Keep primary safety label; mirror transient ops in status-bar
+    const bar = $("status-bar-safety");
+    if (bar && /select|error|fail/i.test(msg)) bar.textContent = msg;
+  }
+}
 
 $("btn-run-retention")?.addEventListener("click", async () => {
   try {
@@ -3190,26 +3359,20 @@ function initTheme() {
 }
 
 function syncSessionTabs(mode) {
+  // Legacy name: updates composer mode select (no permanent tab bar)
   const m = normalizeMode(mode || chatMode || "auto");
-  document.querySelectorAll(".session-tab[data-tab-mode]").forEach((tab) => {
-    const tm = tab.getAttribute("data-tab-mode");
-    tab.classList.toggle("active", tm === m || (m === "workflow" && tm === "workflow"));
-  });
-  const wfTab = $("tab-workflow");
-  if (wfTab) {
-    const hasWf = Boolean($("chat-workflow")?.value);
-    wfTab.hidden = !hasWf && m !== "workflow";
-    if (m === "workflow" || hasWf) wfTab.hidden = false;
+  if ($("chat-mode") && [...$("chat-mode").options].some((o) => o.value === m)) {
+    $("chat-mode").value = m;
   }
+  chatMode = m;
   updateComposerChrome(m);
 }
 
 function setRightTab(name) {
-  rightTab = name === "changes" || name === "checks" ? name : "files";
+  rightTab = name === "checks" ? "checks" : "changes";
   document.querySelectorAll(".right-tab").forEach((t) => {
     t.classList.toggle("active", t.getAttribute("data-right-tab") === rightTab);
   });
-  if ($("right-pane-files")) $("right-pane-files").hidden = rightTab !== "files";
   if ($("right-pane-changes")) $("right-pane-changes").hidden = rightTab !== "changes";
   if ($("right-pane-checks")) $("right-pane-checks").hidden = rightTab !== "checks";
 }
@@ -3225,16 +3388,15 @@ function toggleRightRail(force) {
 }
 
 function updateStatusBar() {
-  const br = $("status-bar-branch");
   const pathEl = $("status-bar-path");
-  if (br) {
-    const name = $("branch-name")?.textContent || gitStatusCache?.branch || "—";
-    br.textContent = `⎇ ${name}`;
-  }
   if (pathEl) {
     pathEl.textContent = activeFolder
       ? activeFolder.replace(/[\\/]+$/, "").split(/[\\/]/).slice(-2).join("/")
       : "";
+  }
+  // Branch chip lives in status bar details#branch-menu
+  if ($("branch-name") && gitStatusCache?.branch) {
+    $("branch-name").textContent = gitStatusCache.branch;
   }
 }
 
@@ -3360,22 +3522,6 @@ $("btn-theme-toggle")?.addEventListener("click", () => {
   applyTheme(cur === "dark" ? "light" : "dark");
 });
 
-document.querySelectorAll(".session-tab[data-tab-mode]").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    const mode = tab.getAttribute("data-tab-mode");
-    if (!mode || mode === "workflow") {
-      if ($("chat-workflow")?.value) {
-        /* keep workflow */
-      }
-      return;
-    }
-    if ($("chat-mode")) $("chat-mode").value = mode;
-    chatMode = mode;
-    syncSessionTabs(mode);
-    renderAgentContext(agentContext);
-  });
-});
-
 document.querySelectorAll(".right-tab").forEach((tab) => {
   tab.addEventListener("click", () =>
     setRightTab(tab.getAttribute("data-right-tab")),
@@ -3386,21 +3532,33 @@ $("btn-right-toggle")?.addEventListener("click", () => toggleRightRail());
 $("btn-open-diff-right")?.addEventListener("click", () => {
   if (lastDiffRunId) openDiffForRun(lastDiffRunId);
 });
-$("btn-explain-codebase")?.addEventListener("click", () => {
-  if ($("chat-mode")) {
-    $("chat-mode").value = "ask";
-    chatMode = "ask";
-  }
-  syncSessionTabs("ask");
-  $("prompt").value = "Explain how this project is structured and what the main modules do.";
-  autoGrowPrompt();
-  $("prompt").focus();
-});
 
 $("chat-mode")?.addEventListener("change", () => {
-  syncSessionTabs($("chat-mode").value);
+  chatMode = normalizeMode($("chat-mode").value);
+  if (chatMode === "workflow" && !$("chat-workflow")?.value) {
+    const first = $("chat-workflow")?.options?.[1]?.value;
+    if (first) $("chat-workflow").value = first;
+  }
+  syncSessionTabs(chatMode);
+  renderAgentContext(agentContext);
+  // Persist mode on conversation when possible
+  if (currentConversationId) {
+    api(`/api/conversations/${currentConversationId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ mode: chatMode }),
+    }).catch(() => {});
+  }
 });
 $("chat-workflow")?.addEventListener("change", () => {
+  if ($("chat-workflow").value) {
+    chatMode = "workflow";
+    updateComposerChrome("workflow");
+    if ($("chat-mode")) {
+      const opt = $("mode-opt-workflow");
+      if (opt) opt.hidden = false;
+      $("chat-mode").value = "workflow";
+    }
+  }
   syncSessionTabs($("chat-workflow").value ? "workflow" : chatMode);
 });
 
@@ -3465,9 +3623,10 @@ document.body.classList.add("right-collapsed");
 toggleRightRail(true);
 updateComposerChrome(chatMode || "auto");
 renderTicketBoard(null);
-setRightTab("files");
+setRightTab("changes");
 syncSessionTabs(chatMode || "auto");
 updateStatusBar();
+updateSafetyState(chatMode || "auto", null, false);
 
 // Restore last project path immediately (before settings API).
 setActiveFolder(readStoredFolder(), { persistLocal: false });

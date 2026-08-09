@@ -1,49 +1,58 @@
-# UniChat UX — mode spine
+# UniChat UX — chat-first contract
 
-**Status:** Implemented (product spine)  
-**Related:** [STRATEGY.md](STRATEGY.md), [AGENTS.md](../AGENTS.md)
+**Status:** Implemented (aligns with [DESIGN.md §11.7](DESIGN.md#117-chat-first-ux-contract) and D031 / D033)  
+**Related:** [AGENTS.md](../AGENTS.md), [STRATEGY.md](STRATEGY.md)
 
-## User journey
+## Product surface
+
+The default surface is a **conversation**, not an orchestration dashboard.
+
+| Region | Role |
+|--------|------|
+| Left rail | Active **project** picker + chat list |
+| Header | `project / conversation` breadcrumb · contextual **Tickets** · inspector toggle · agent overflow |
+| Main | Transcript · **run summary** (durable outcomes) · composer |
+| Composer | **Mode** select (Auto default) · Options · Send |
+| Status bar | Branch control · path · **safety state** |
+| Right rail | **Changes** + **Status** only (collapsed by default; opens on patch) |
+
+## Modes (backend values unchanged)
+
+| Mode | When to use | Safety state |
+|------|-------------|--------------|
+| **auto** | Quiet default; routes Ask vs Execute | Contextual |
+| **ask** | Read-only Q&A | Read-only |
+| **plan** | Prose + draft tickets | Read-only |
+| **tickets** | Refine board (contextual when board exists) | Read-only |
+| **execute** | One ticket / ad-hoc change in isolation | Isolated until Apply |
+| **workflow** | Custom cast (contextual when workflows exist) | Isolated until Apply |
+
+Legacy aliases still map to execute: `change`, `implement`, `full`, `fast`.
+
+## Progressive disclosure
+
+- **Auto** is default; Ask / Plan / Execute always in composer; Tickets / Workflow options appear when relevant.
+- Per-run **Options** (clarify, second-agent reviews) are not global-only; Settings hold defaults.
+- Pipeline stages appear only while a run is live (`live-stage`).
+- Run outcomes live on the **run summary** card, not only the transient stage indicator.
+- Force Apply appears **only** on apply conflict. Empty diff selection never means apply-all.
+
+## Journey
 
 ```
-Ask → Plan → Approve → Tickets → Execute (per ticket) → Apply
+Ask → Plan → Approve → Execute (per ticket) → Review diff → Apply
          ↘ optional Workflow recipes
 ```
 
-| Mode | Intent | Files | Second harness | Tickets |
-|------|--------|-------|----------------|--------|
-| **Ask** | Understand | RO | Optional answer review | Suggest only (`propose_only`) |
-| **Plan** | Propose work | RO | Default plan review | Full draft rewrite |
-| **Tickets** | Edit board | RO | Optional | Board edit ops |
-| **Execute** | Implement one ticket | RW isolation | Concrete review (default) | Active ticket status |
-| **Workflow** | Custom cast | Per step | Per step | Shared board + gates |
+Ticket board states remain: **queued · in_progress · review · done · blocked** (empty columns hide dynamically).
 
-Legacy: `change` / `implement` / `full` / `fast` → **Execute**.
+## Project concepts
 
-## Approve gate
+| Concept | Where |
+|---------|--------|
+| **Active project** | Left sidebar project picker (this session) |
+| **Default project** | Settings → General |
 
-After Plan, board is `approvalStatus: draft` until the human:
+## Safety state (always visible)
 
-- **Approve plan** → `approved` (clean Execute path)
-- **Request changes** → iterate in Plan
-- Execute may still run (with soft warn) or create **ad-hoc** single ticket (auto-approved)
-
-## Ticket bus
-
-Every run gets the board in the prompt. Agents may return:
-
-```json
-{
-  "ticket_ops": [
-    { "op": "upsert", "ticket": { "id": "t1", "title": "...", "status": "queued" } },
-    { "op": "set_status", "id": "t1", "status": "review", "activity": "..." }
-  ],
-  "tickets": []
-}
-```
-
-Ops are applied **deterministically** under mode policy (`src/orchestrator/ticket_ops.ts`).
-
-## Apply
-
-Nothing lands on the live project until **Apply**. Execute ends in isolation → gates → Ready to apply → journaled apply → ticket `done`.
+Compact labels under the composer (and status bar): **Ready**, **Read-only**, **Working in isolation**, **Ready to apply**, **Applied**, **Needs attention**, **Paused**. Never isolation/live status only in a tooltip.

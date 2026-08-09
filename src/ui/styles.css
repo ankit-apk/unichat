@@ -9,6 +9,12 @@
 html[data-theme="dark"] {
   color-scheme: dark;
 
+  /* Readable type scale (chat-first) */
+  --font-size-body: 0.875rem; /* 14px */
+  --font-size-meta: 0.75rem; /* 12px */
+  --font-size-title: 0.9375rem; /* 15px */
+  --font-size-title-lg: 1rem; /* 16px */
+
   --bg: #111111;
   --bg-elevated: #171717;
   --panel: #1c1c1c;
@@ -142,13 +148,24 @@ body {
 
 body {
   font-family: var(--font);
-  font-size: 0.8125rem;
-  line-height: 1.45;
+  font-size: var(--font-size-body, 0.875rem);
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Inline SVG icons */
+.ico {
+  display: inline-block;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}
+.icon-button .ico,
+.send-button .ico {
+  display: block;
 }
 
 /* Scrollbars */
@@ -3639,4 +3656,162 @@ button.linkish {
 }
 button.linkish:hover {
   color: var(--text);
+}
+
+/* —— Chat-first header (DESIGN.md §11.7) —— */
+.chat-header-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.85rem;
+  min-height: 2.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.chat-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--font-size-meta);
+  color: var(--muted);
+}
+.bc-project {
+  font-weight: 600;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+.bc-sep {
+  color: var(--muted);
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+.bc-conv {
+  font-size: var(--font-size-title);
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Compact mode select in composer */
+.composer-mode-control {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.composer-mode-control select {
+  max-width: 9.5rem;
+  padding: 0.28rem 1.6rem 0.28rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--panel-soft);
+  color: var(--text-soft);
+  font-size: var(--font-size-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+.composer-mode-control select:focus {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+/* Safety state — always visible, not tooltip-only */
+.safety-state {
+  margin: 0.35rem 0 0;
+  text-align: center;
+  font-size: var(--font-size-meta);
+  font-weight: 600;
+  color: var(--muted-strong);
+  letter-spacing: 0.01em;
+}
+.safety-state[data-kind="readonly"] {
+  color: var(--teal);
+}
+.safety-state[data-kind="working"] {
+  color: var(--accent-400);
+}
+.safety-state[data-kind="apply"] {
+  color: var(--warning);
+}
+.safety-state[data-kind="applied"] {
+  color: var(--success);
+}
+.safety-state[data-kind="error"] {
+  color: var(--danger);
+}
+.safety-state[data-kind="paused"] {
+  color: var(--warning);
+}
+.safety-state[data-kind="isolation"] {
+  color: var(--muted-strong);
+}
+
+#status-bar-safety {
+  font-weight: 600;
+  color: var(--muted-strong);
+}
+#status-bar-safety[data-kind="apply"] {
+  color: var(--warning);
+}
+#status-bar-safety[data-kind="applied"] {
+  color: var(--success);
+}
+#status-bar-safety[data-kind="error"] {
+  color: var(--danger);
+}
+
+/* Branch menu opens upward from status bar */
+.status-branch {
+  position: relative;
+  flex-shrink: 0;
+}
+.status-branch .branch-chip {
+  max-width: 12rem;
+  font-size: var(--font-size-meta);
+}
+.branch-popover-up {
+  bottom: calc(100% + 0.4rem);
+  top: auto;
+  left: 0;
+  right: auto;
+  min-width: 16rem;
+}
+
+/* Run actions: hide fully when not needed */
+.run-summary-actions button[hidden] {
+  display: none !important;
+}
+#btn-stop[hidden] {
+  display: none !important;
+}
+
+.diff-selected-count {
+  font-size: var(--font-size-meta);
+  margin-right: 0.5rem;
+}
+
+/* Title scale */
+.timeline-empty h3 {
+  font-size: var(--font-size-title-lg);
+}
+.md {
+  font-size: var(--font-size-body);
+}
+.msg-meta {
+  font-size: var(--font-size-meta);
+}
+
+/* Hide obsolete permanent tab bar if any leftover */
+.session-tabs-bar .session-tabs {
+  display: none;
 }

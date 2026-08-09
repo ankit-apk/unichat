@@ -323,3 +323,13 @@ Record of architectural decisions and rejected approaches. Newest first within e
 **Why:** Super-class products win on concurrent cockpit UX; UniChat’s unique trust surface is apply safety + audit. Duplicating parallel IDE without that trust is a dead end for OSS positioning.
 
 **Status:** Accepted. Spec: [STRATEGY.md](./STRATEGY.md).
+
+---
+
+## D033 — Chat-first shell re-alignment (composer modes, contextual chrome)
+
+**Decision:** Remove the permanent mode tab bar in favor of a compact composer mode control. Header is breadcrumb + contextual Tickets + overflow. Right rail is Changes + Status only (no Files tab), collapsed by default. Safety state is always visible text (not marketing copy, not tooltip-only). Branch UI lives on the status bar. UI-only; orchestrator/ACP/apply semantics unchanged.
+
+**Why:** Super-style permanent mode chrome and a fake file tree competed with the chat-first contract in DESIGN.md §11.7 and D031. Progressive disclosure keeps every mode reachable without an orchestration dashboard as the default mental model.
+
+**Status:** Accepted. Spec: [UX.md](./UX.md), [DESIGN.md §11.7](./DESIGN.md#117-chat-first-ux-contract).

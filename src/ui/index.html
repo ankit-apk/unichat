@@ -80,73 +80,35 @@
         <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
       </div>
 
-      <div class="rail-footer">
-        <div class="branch-inline" id="branch-menu-inline">
-          <details class="branch-menu" id="branch-menu" hidden>
-            <summary class="branch-chip" id="branch-chip" title="Git branch">
-              <span aria-hidden="true">⎇</span>
-              <span id="branch-name">—</span>
-              <span id="branch-dirty" class="branch-dirty" hidden>●</span>
-            </summary>
-            <div class="branch-popover">
-              <strong>Branch</strong>
-              <p id="branch-status-line" class="muted branch-status-line"></p>
-              <label>Switch to
-                <select id="branch-select"></select>
-              </label>
-              <button type="button" class="secondary compact" id="btn-branch-checkout">Checkout</button>
-              <hr />
-              <label>New branch
-                <input id="branch-new-name" type="text" placeholder="feature/…" autocomplete="off" />
-              </label>
-              <button type="button" class="secondary compact" id="btn-branch-create">Create &amp; checkout</button>
-              <hr />
-              <label>Sync from
-                <input id="branch-sync-from" type="text" placeholder="main" autocomplete="off" />
-              </label>
-              <div class="branch-sync-row">
-                <button type="button" class="ghost compact" id="btn-branch-merge">Merge</button>
-                <button type="button" class="ghost compact" id="btn-branch-rebase">Rebase</button>
-              </div>
-              <p id="branch-action-status" class="muted"></p>
-            </div>
-          </details>
-        </div>
-      </div>
     </aside>
 
-    <!-- CENTER: agent tabs + chat -->
+    <!-- CENTER: chat-first (DESIGN.md §11.7) -->
     <main id="view-chat" class="view chat-view center-stage">
-      <header class="top chat-header session-tabs-bar">
-        <div class="session-tabs" id="session-tabs" role="tablist" aria-label="Mode spine">
-          <button type="button" class="session-tab active" data-tab-mode="auto" role="tab" title="Route for you">
-            <span class="tab-dot tab-dot-auto"></span> Auto
-          </button>
-          <button type="button" class="session-tab" data-tab-mode="ask" role="tab" title="Read-only Q&A">
-            <span class="tab-dot tab-dot-ask"></span> Ask
-          </button>
-          <button type="button" class="session-tab" data-tab-mode="plan" role="tab" title="Prose + tickets (draft)">
-            <span class="tab-dot tab-dot-plan"></span> Plan
-          </button>
-          <button type="button" class="session-tab" data-tab-mode="tickets" role="tab" title="Ask an agent to refine tickets">
-            <span class="tab-dot tab-dot-tickets"></span> Tickets
-          </button>
-          <button type="button" class="session-tab" data-tab-mode="execute" role="tab" title="Implement one ticket in isolation">
-            <span class="tab-dot tab-dot-change"></span> Execute
-          </button>
-          <button type="button" class="session-tab" id="tab-workflow" data-tab-mode="workflow" role="tab" hidden>
-            <span class="tab-dot tab-dot-wf"></span> Workflow
-          </button>
-        </div>
+      <header class="top chat-header chat-header-compact">
+        <nav class="chat-breadcrumb" aria-label="Project and conversation">
+          <span id="breadcrumb-project" class="bc-project">No project</span>
+          <span class="bc-sep" aria-hidden="true">/</span>
+          <span id="breadcrumb-conv" class="bc-conv">New conversation</span>
+          <!-- Keep ids for JS that still updates title/meta -->
+          <span id="conv-meta" class="sr-only" aria-hidden="true">No project selected</span>
+          <span id="conv-title" class="sr-only" aria-hidden="true">New conversation</span>
+        </nav>
         <div class="header-meta-actions">
           <span id="conversation-state" class="conversation-state" hidden></span>
           <button id="btn-tickets" class="pill-btn tickets-btn" type="button" hidden title="Open ticket board">
+            <svg class="ico" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 3h12v2H2V3zm0 4h8v2H2V7zm0 4h12v2H2v-2z"/></svg>
             Tickets <span id="tickets-badge" class="tickets-badge" hidden>0</span>
           </button>
-          <button type="button" class="icon-button" id="btn-right-toggle" title="Toggle inspector" aria-label="Toggle inspector">▣</button>
-          <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">↻</button>
+          <button type="button" class="icon-button" id="btn-right-toggle" title="Toggle inspector" aria-label="Toggle inspector">
+            <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 2h5v12H2V2zm7 0h5v5H9V2zm0 7h5v5H9V9z"/></svg>
+          </button>
+          <button id="btn-refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">
+            <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.5 8A5.5 5.5 0 1 1 8 2.5V1l3 2.5L8 6V4.5A3.5 3.5 0 1 0 11.5 8h2z"/></svg>
+          </button>
           <details class="conversation-menu">
-            <summary class="icon-button" aria-label="Run configuration" title="Agents &amp; config">•••</summary>
+            <summary class="icon-button" aria-label="Agents and run configuration" title="Agents &amp; config">
+              <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="13" cy="8" r="1.5" fill="currentColor"/></svg>
+            </summary>
             <div class="conversation-popover">
               <strong>Agents for this run</strong>
               <div id="agent-context" class="agent-context" aria-live="polite"></div>
@@ -155,17 +117,10 @@
         </div>
       </header>
 
-      <div class="title-strip">
-        <div class="title-strip-copy">
-          <p id="conv-meta" class="repo-name">No project selected</p>
-          <h2 id="conv-title">New conversation</h2>
-          <div id="live-stage" class="live-stage" hidden aria-live="polite">
-            <span class="live-stage-dot" aria-hidden="true"></span>
-            <span id="live-stage-label">Idle</span>
-            <ol id="live-stage-steps" class="live-stage-steps"></ol>
-          </div>
-        </div>
-        <button type="button" class="pill-btn ghost-pill" id="btn-explain-codebase" title="Ask about this codebase" hidden>Explain codebase</button>
+      <div id="live-stage" class="live-stage" hidden aria-live="polite">
+        <span class="live-stage-dot" aria-hidden="true"></span>
+        <span id="live-stage-label">Working</span>
+        <ol id="live-stage-steps" class="live-stage-steps"></ol>
       </div>
 
       <div class="chat-main-split">
@@ -186,11 +141,11 @@
               <button id="btn-approve-plan" class="primary" type="button" hidden>Approve plan</button>
               <button id="btn-request-plan-changes" class="secondary" type="button" hidden>Request changes</button>
               <button id="btn-execute-next" class="primary" type="button" hidden>Execute next ticket</button>
-              <button id="btn-diff" class="secondary" type="button" disabled>Review changes</button>
-              <button id="btn-apply" class="primary" type="button" disabled>Apply to project</button>
-              <button id="btn-force-apply" class="ghost" type="button" disabled title="Overwrite drifted paths">Force apply</button>
-              <button id="btn-retry" class="secondary" type="button" disabled>Retry stage</button>
-              <button id="btn-more-cycles" class="primary" type="button" disabled>Continue review</button>
+              <button id="btn-diff" class="secondary" type="button" hidden>Review changes</button>
+              <button id="btn-apply" class="primary" type="button" hidden>Apply to project</button>
+              <button id="btn-force-apply" class="ghost" type="button" hidden title="Overwrite drifted conflict paths">Force apply</button>
+              <button id="btn-retry" class="secondary" type="button" hidden>Retry</button>
+              <button id="btn-more-cycles" class="primary" type="button" hidden>Continue review</button>
             </div>
           </section>
 
@@ -198,44 +153,45 @@
             <div id="activity" class="activity" hidden>
               <div class="activity-head">
                 <span class="pulse" id="activity-pulse"></span>
-                <span id="activity-label">Working in an isolated copy…</span>
+                <span id="activity-label">Working…</span>
                 <button id="btn-toggle-process" class="link-button" type="button">Details</button>
                 <button id="btn-dismiss-process" class="link-button quiet" type="button">Hide</button>
               </div>
               <div id="process-log" class="process-log" hidden></div>
             </div>
             <div class="composer-shell">
-              <textarea id="prompt" rows="2" placeholder="Message UniChat…"></textarea>
+              <textarea id="prompt" rows="2" placeholder="Message UniChat…" aria-label="Message"></textarea>
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
-                  <label class="mode-label mode-label-hidden" aria-hidden="true">
-                    <select id="chat-mode" title="Mode" tabindex="-1">
+                  <label class="composer-mode-control">
+                    <span class="sr-only">Mode</span>
+                    <select id="chat-mode" aria-label="Conversation mode">
                       <option value="auto">Auto</option>
                       <option value="ask">Ask</option>
                       <option value="plan">Plan</option>
-                      <option value="tickets">Tickets</option>
                       <option value="execute">Execute</option>
+                      <option value="tickets" id="mode-opt-tickets" hidden>Tickets</option>
+                      <option value="workflow" id="mode-opt-workflow" hidden>Workflow</option>
                     </select>
                   </label>
-                  <span id="composer-mode-chip" class="composer-mode-chip" title="Active mode">Auto</span>
+                  <label class="composer-mode-control" id="workflow-control" hidden>
+                    <span class="sr-only">Workflow</span>
+                    <select id="chat-workflow" aria-label="Custom workflow">
+                      <option value="">Default pipeline</option>
+                    </select>
+                  </label>
                   <details class="composer-more" id="composer-more">
                     <summary class="composer-more-summary">Options</summary>
                     <div class="composer-more-panel">
-                      <label class="mode-label" title="Optional custom multi-agent recipe">
-                        <span class="composer-opt-label">Workflow</span>
-                        <select id="chat-workflow">
-                          <option value="">Default (recommended)</option>
-                        </select>
-                      </label>
                       <label class="check-row compact-check" title="Ask clarifying questions first">
                         <input id="opt-clarify" type="checkbox" />
                         <span>Clarify first</span>
                       </label>
-                      <label class="check-row compact-check" id="opt-plan-review-wrap" title="Second agent reviews the plan" hidden>
+                      <label class="check-row compact-check" id="opt-plan-review-wrap" title="Second agent reviews the plan">
                         <input id="opt-plan-review" type="checkbox" checked />
                         <span>Second agent reviews plan</span>
                       </label>
-                      <label class="check-row compact-check" id="opt-ask-review-wrap" title="Second agent reviews Ask answers" hidden>
+                      <label class="check-row compact-check" id="opt-ask-review-wrap" title="Second agent reviews Ask answers">
                         <input id="opt-ask-review" type="checkbox" />
                         <span>Second agent reviews answer</span>
                       </label>
@@ -243,47 +199,70 @@
                   </details>
                 </div>
                 <div class="composer-toolbar-right">
-                  <span id="status" class="status-pill"></span>
-                  <button id="btn-stop" class="secondary danger-action" type="button" disabled>Stop</button>
+                  <button id="btn-stop" class="secondary danger-action" type="button" hidden>Stop</button>
                   <button id="btn-run" class="send-button" type="button" aria-label="Send">
-                    <span aria-hidden="true">↑</span>
+                    <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 2.5 3 11h3.2v3h3.6v-3H13L8 2.5z"/></svg>
                   </button>
                 </div>
               </div>
             </div>
-            <p class="isolation-note" id="isolation-note">Edits stay isolated until you Apply</p>
+            <p class="safety-state" id="safety-state" role="status">Ready</p>
+            <p id="isolation-note" class="sr-only">Safety state</p>
+            <span id="status" class="sr-only" aria-live="polite"></span>
           </footer>
         </div>
       </div>
 
       <div class="status-bar">
-        <span class="status-bar-item" id="status-bar-branch">⎇ —</span>
+        <details class="branch-menu status-branch" id="branch-menu" hidden>
+          <summary class="branch-chip" id="branch-chip" title="Git branch">
+            <svg class="ico" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 2a2 2 0 0 0-1 3.73V9a2 2 0 1 0 2 0V8h4a2 2 0 0 1 2 2v.27A2 2 0 1 0 13 12V9.73A2 2 0 0 0 12 6H6V5.73A2 2 0 0 0 5 2z"/></svg>
+            <span id="branch-name">—</span>
+            <span id="branch-dirty" class="branch-dirty" hidden>●</span>
+          </summary>
+          <div class="branch-popover branch-popover-up">
+            <strong>Branch</strong>
+            <p id="branch-status-line" class="muted branch-status-line"></p>
+            <label>Switch to
+              <select id="branch-select"></select>
+            </label>
+            <button type="button" class="secondary compact" id="btn-branch-checkout">Checkout</button>
+            <hr />
+            <label>New branch
+              <input id="branch-new-name" type="text" placeholder="feature/…" autocomplete="off" />
+            </label>
+            <button type="button" class="secondary compact" id="btn-branch-create">Create &amp; checkout</button>
+            <hr />
+            <label>Sync from
+              <input id="branch-sync-from" type="text" placeholder="main" autocomplete="off" />
+            </label>
+            <div class="branch-sync-row">
+              <button type="button" class="ghost compact" id="btn-branch-merge">Merge</button>
+              <button type="button" class="ghost compact" id="btn-branch-rebase">Rebase</button>
+            </div>
+            <p id="branch-action-status" class="muted"></p>
+          </div>
+        </details>
+        <span class="status-bar-item muted" id="status-bar-branch" hidden></span>
         <span class="status-bar-item muted" id="status-bar-path"></span>
         <span class="status-bar-spacer"></span>
-        <span class="status-bar-item muted" id="status-bar-hint">UniChat · ACP multi-agent</span>
+        <span class="status-bar-item" id="status-bar-safety" aria-live="polite">Ready</span>
       </div>
     </main>
 
-    <!-- RIGHT: inspector (collapsed by default until useful) -->
+    <!-- RIGHT: Changes + Status (no Files tab) -->
     <aside class="right-rail collapsed" id="right-rail">
       <div class="right-tabs" role="tablist">
-        <button type="button" class="right-tab active" data-right-tab="files">Files</button>
-        <button type="button" class="right-tab" data-right-tab="changes">Changes <span id="right-changes-count">0</span></button>
+        <button type="button" class="right-tab active" data-right-tab="changes">Changes <span id="right-changes-count">0</span></button>
         <button type="button" class="right-tab" data-right-tab="checks">Status</button>
       </div>
-      <div class="right-pane" id="right-pane-files">
-        <div class="right-pane-head">Project</div>
-        <div id="file-tree" class="file-tree muted">
-          <p class="empty-hint">Project path is in the left sidebar. Open <strong>Changes</strong> after Execute to review the patch.</p>
-        </div>
-      </div>
-      <div class="right-pane" id="right-pane-changes" hidden>
+      <div class="right-pane" id="right-pane-changes">
         <div class="right-pane-head">Pending changes</div>
         <div id="changes-list" class="changes-list">
-          <p class="muted empty-hint">No patch yet — run Execute on a ticket</p>
+          <p class="muted empty-hint">No patch yet — Execute a ticket to produce isolated changes</p>
         </div>
         <div class="right-pane-actions">
-          <button type="button" class="secondary compact" id="btn-open-diff-right" disabled>Open diff</button>
+          <button type="button" class="secondary compact" id="btn-open-diff-right" disabled>Open full diff</button>
         </div>
       </div>
       <div class="right-pane" id="right-pane-checks" hidden>
@@ -292,6 +271,8 @@
           <li class="muted">Status appears while a run is active</li>
         </ul>
       </div>
+      <div id="right-pane-files" hidden></div>
+      <div id="file-tree" hidden></div>
     </aside>
 
     <!-- SETTINGS (full width overlay stage) -->
@@ -359,13 +340,14 @@
                 <select id="set-default-mode">
                   <option value="auto">Auto</option>
                   <option value="ask">Ask (read-only)</option>
-                  <option value="change">Change</option>
+                  <option value="execute">Execute</option>
                   <option value="plan">Plan</option>
+                  <option value="tickets">Tickets</option>
                 </select>
               </label>
               <label class="check-row">
                 <input id="set-skip-review" type="checkbox" />
-                <span>Skip second-agent review on Change</span>
+                <span>Skip second-agent review on Execute</span>
               </label>
               <label class="check-row">
                 <input id="set-auto-approve-perms" type="checkbox" />
@@ -420,9 +402,7 @@
               <button type="button" class="ghost" id="btn-recover-applies">Recover incomplete applies</button>
               <p id="admin-status" class="muted"></p>
             </div>
-            <label>Default project folder
-              <input id="set-folder-ws" type="text" placeholder="/absolute/path/to/project" autocomplete="off" />
-            </label>
+            <p class="muted" style="margin-top:0.75rem">Default project folder is under <strong>General</strong>. Active project is chosen in the left sidebar.</p>
           </div>
         </section>
 
@@ -456,7 +436,8 @@
         </div>
       </div>
       <div class="diff-actions">
-        <span class="diff-safety">Nothing touches your project until Apply · j/k files · esc close</span>
+        <span class="diff-safety">Isolated until Apply · empty selection applies nothing · j/k files · esc close</span>
+        <span id="diff-selected-count" class="diff-selected-count muted">0 selected</span>
         <button type="button" class="secondary" id="btn-explain-diff" disabled>Explain file</button>
         <button type="button" class="primary" id="btn-apply-selected" disabled>Apply selected</button>
       </div>
