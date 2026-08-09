@@ -2,6 +2,7 @@ import 'package:get_it/get_it.dart';
 
 import 'core/network/connection_config.dart';
 import 'core/network/dio_client.dart';
+import 'core/process/unichat_server_process.dart';
 import 'data/datasources/unichat_remote_datasource.dart';
 import 'data/repositories/auth_repository_impl.dart';
 import 'data/repositories/conversation_repository_impl.dart';
@@ -31,11 +32,20 @@ final GetIt sl = GetIt.instance;
 final GetIt getIt = sl;
 
 /// Register Dio client, repositories, use cases, and presentation cubits.
-Future<void> configureDependencies({ConnectionConfig? config}) async {
+Future<void> configureDependencies({
+  ConnectionConfig? config,
+  UnichatServerProcess? serverProcess,
+}) async {
   final connection = config ?? const ConnectionConfig();
 
   if (sl.isRegistered<DioClient>()) {
     await sl.reset();
+  }
+
+  if (serverProcess != null) {
+    sl.registerSingleton<UnichatServerProcess>(serverProcess);
+  } else {
+    sl.registerLazySingleton<UnichatServerProcess>(UnichatServerProcess.new);
   }
 
   sl.registerLazySingleton<DioClient>(
@@ -78,7 +88,11 @@ Future<void> configureDependencies({ConnectionConfig? config}) async {
 
   // Cubits (app-scoped)
   sl.registerLazySingleton(
-    () => ConnectionCubit(sl<ConnectServer>(), sl<DioClient>()),
+    () => ConnectionCubit(
+      sl<ConnectServer>(),
+      sl<DioClient>(),
+      serverProcess: sl<UnichatServerProcess>(),
+    ),
   );
   sl.registerLazySingleton(
     () => ConversationsCubit(

@@ -33,15 +33,36 @@
 - `POST /api/runs/:id/apply|cancel|retry|more-cycles`
 - `GET /api/runs/:id/diff`, report, git/*
 
-## Run
+## Embedded server (single ship)
 
-```bash
-# Terminal 1 — UniChat server
-npx tsx src/cli.ts serve --port 8787
+On launch the app **auto-starts** the UniChat control plane as a child process
+(`UnichatServerProcess`), waits for `/api/health`, then connects the UI.
 
-# Terminal 2 — desktop
-cd apps/unichat_desktop
-flutter run -d macos   # or windows / linux
+```
+Flutter app start
+  → locate server root (UNICHAT_ROOT | server_bundle | monorepo)
+  → if :8787 already healthy → reuse
+  → else spawn `node dist/cli.js serve` (or `npx tsx src/cli.ts serve`)
+  → poll health → ConnectionCubit.bootstrap()
+  → on quit → SIGTERM child
 ```
 
-Default base URL: `http://127.0.0.1:8787` (override in Settings / env).
+### Run (one command)
+
+```bash
+cd apps/unichat_desktop
+flutter run -d macos   # starts UI + server together
+```
+
+### Ship bundle
+
+```bash
+# from repo root
+./scripts/bundle-server-for-desktop.sh
+# → apps/unichat_desktop/server_bundle
+
+# macOS release: copy to Contents/Resources/unichat_server
+# Windows: place next to the .exe as unichat_server/
+```
+
+Still requires **Node ≥ 20** on the machine (or a future native binary). Default base URL: `http://127.0.0.1:8787`.

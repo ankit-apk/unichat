@@ -24,10 +24,15 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<ConnectionCubit>().connect();
-      context.read<ConversationsCubit>().load();
-      context.read<SettingsCubit>().load();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // Starts embedded UniChat server (if needed), then loads data.
+      await context.read<ConnectionCubit>().bootstrap();
+      if (!mounted) return;
+      if (context.read<ConnectionCubit>().state.connected) {
+        await context.read<ConversationsCubit>().load();
+        if (!mounted) return;
+        await context.read<SettingsCubit>().load();
+      }
     });
   }
 
@@ -149,23 +154,35 @@ class _HomePageState extends State<HomePage> {
                       builder: (context, conn) {
                         final color = conn.connected
                             ? theme.colorScheme.secondary
-                            : conn.connecting
+                            : conn.connecting || conn.startingServer
                                 ? theme.colorScheme.primary
                                 : const Color(0xFFF87171);
-                        return Chip(
-                          avatar: Icon(Icons.circle, size: 10, color: color),
-                          label: Text(
-                            conn.connected
-                                ? 'Connected'
+                        final label = conn.connected
+                            ? (conn.serverManaged
+                                ? 'Local server · ready'
+                                : 'Connected')
+                            : conn.startingServer
+                                ? 'Starting server…'
                                 : conn.connecting
                                     ? 'Connecting…'
-                                    : 'Offline',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          side: BorderSide(
-                            color: theme.colorScheme.outline.withValues(
-                              alpha: 0.5,
+                                    : (conn.error != null
+                                        ? 'Server error'
+                                        : 'Offline');
+                        return Tooltip(
+                          message: conn.error ??
+                              conn.statusMessage ??
+                              conn.baseUrl,
+                          child: Chip(
+                            avatar: Icon(Icons.circle, size: 10, color: color),
+                            label: Text(
+                              label,
+                              style: theme.textTheme.labelSmall,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            side: BorderSide(
+                              color: theme.colorScheme.outline.withValues(
+                                alpha: 0.5,
+                              ),
                             ),
                           ),
                         );
