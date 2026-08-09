@@ -348,15 +348,24 @@ dependencies:
 
 ## 6. Quick wins checklist
 
-- [ ] Replace every “type path” with **Browse…** (`file_picker`)  
-- [ ] Recent projects dropdown (last 10)  
-- [ ] Drag folder onto empty state / project card  
-- [ ] Markdown agent bubbles  
-- [ ] Diff pane: file list + highlighted unified diff  
-- [ ] Notify when Ready to apply if window not focused  
-- [ ] Secure token storage  
-- [ ] Window size persistence  
-- [ ] “Reveal in Finder” on changed files  
+- [x] Replace every “type path” with **Browse…** (`file_picker`)  
+- [x] Recent projects dropdown (last 10)  
+- [x] Drag folder onto empty state / project card  
+- [x] Markdown agent bubbles  
+- [x] Diff pane: file list + line diff + selective apply  
+- [x] Notify when Ready to apply / failed / permission  
+- [x] Secure token storage  
+- [x] Window size persistence  
+- [x] Open file in OS from diff  
+- [x] Permissions modal + poll  
+- [x] Tray menu Show / Quit  
+- [x] Hotkey Cmd/Ctrl+Shift+D open diff  
+- [x] Git status bar (branch / dirty / checkout)  
+- [x] Tickets board page  
+- [x] Evidence report dialog  
+- [ ] Multi-window detached diff (deferred)  
+- [ ] Auto-update binary (deferred — needs distribution)  
+- [ ] Deep link protocol handler (deferred)  
 
 ---
 

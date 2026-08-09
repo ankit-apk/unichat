@@ -3,15 +3,22 @@ import 'package:get_it/get_it.dart';
 import 'core/network/connection_config.dart';
 import 'core/network/dio_client.dart';
 import 'core/process/unichat_server_process.dart';
+import 'core/services/desktop_notifications.dart';
+import 'core/services/hotkeys.dart';
+import 'core/services/tray_service.dart';
 import 'data/datasources/secure_token_store.dart';
 import 'data/datasources/unichat_remote_datasource.dart';
 import 'data/repositories/auth_repository_impl.dart';
 import 'data/repositories/conversation_repository_impl.dart';
+import 'data/repositories/git_repository_impl.dart';
+import 'data/repositories/permission_repository_impl.dart';
 import 'data/repositories/project_repository_impl.dart';
 import 'data/repositories/run_repository_impl.dart';
 import 'data/repositories/settings_repository_impl.dart';
 import 'domain/repositories/auth_repository.dart';
 import 'domain/repositories/conversation_repository.dart';
+import 'domain/repositories/git_repository.dart';
+import 'domain/repositories/permission_repository.dart';
 import 'domain/repositories/project_repository.dart';
 import 'domain/repositories/run_repository.dart';
 import 'domain/repositories/settings_repository.dart';
@@ -19,6 +26,7 @@ import 'domain/usecases/apply_run.dart';
 import 'domain/usecases/cancel_run.dart';
 import 'domain/usecases/connect_server.dart';
 import 'domain/usecases/create_conversation.dart';
+import 'domain/usecases/get_run_diff.dart';
 import 'domain/usecases/get_settings.dart';
 import 'domain/usecases/get_timeline.dart';
 import 'domain/usecases/list_conversations.dart';
@@ -28,9 +36,13 @@ import 'domain/usecases/start_run.dart';
 import 'presentation/bloc/chat/chat_cubit.dart';
 import 'presentation/bloc/connection/connection_cubit.dart';
 import 'presentation/bloc/conversations/conversations_cubit.dart';
+import 'presentation/bloc/diff/diff_cubit.dart';
+import 'presentation/bloc/git/git_cubit.dart';
+import 'presentation/bloc/permission/permission_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/bloc/settings/settings_cubit.dart';
 import 'presentation/bloc/theme/theme_cubit.dart';
+import 'presentation/bloc/tickets/tickets_cubit.dart';
 
 /// Global service locator (alias: [getIt]).
 final GetIt sl = GetIt.instance;
@@ -60,6 +72,13 @@ Future<void> configureDependencies({
   } else {
     sl.registerLazySingleton<UnichatServerProcess>(UnichatServerProcess.new);
   }
+
+  // Desktop services (safe no-ops / unsupported on web).
+  sl.registerLazySingleton<DesktopNotifications>(
+    DesktopNotifications.desktop,
+  );
+  sl.registerLazySingleton<TrayService>(TrayService.new);
+  sl.registerLazySingleton<HotkeysService>(HotkeysService.new);
 
   sl.registerLazySingleton<DioClient>(
     () => DioClient(config: connection),
@@ -93,6 +112,14 @@ Future<void> configureDependencies({
     () => RunRepositoryImpl(sl<UnichatRemoteDatasource>()),
   );
 
+  sl.registerLazySingleton<GitRepository>(
+    () => GitRepositoryImpl(sl<UnichatRemoteDatasource>()),
+  );
+
+  sl.registerLazySingleton<PermissionRepository>(
+    () => PermissionRepositoryImpl(sl<UnichatRemoteDatasource>()),
+  );
+
   // Use cases
   sl.registerLazySingleton(() => ConnectServer(sl()));
   sl.registerLazySingleton(() => ListConversations(sl()));
@@ -104,6 +131,7 @@ Future<void> configureDependencies({
   sl.registerLazySingleton(() => StartRun(sl()));
   sl.registerLazySingleton(() => ApplyRun(sl()));
   sl.registerLazySingleton(() => CancelRun(sl()));
+  sl.registerLazySingleton(() => GetRunDiff(sl()));
 
   // Cubits (app-scoped)
   sl.registerLazySingleton(ThemeCubit.new);
@@ -131,7 +159,28 @@ Future<void> configureDependencies({
     ),
   );
   sl.registerLazySingleton(
-    () => RunCubit(sl<ApplyRun>(), sl<CancelRun>()),
+    () => PermissionCubit(
+      sl<PermissionRepository>(),
+      notifications: sl<DesktopNotifications>(),
+    ),
+  );
+  sl.registerLazySingleton(
+    () => RunCubit(
+      sl<ApplyRun>(),
+      sl<CancelRun>(),
+      notifications: sl<DesktopNotifications>(),
+    ),
+  );
+  sl.registerLazySingleton(
+    () => GitCubit(sl<GitRepository>()),
+  );
+  sl.registerLazySingleton(
+    () => TicketsCubit(
+      sl<ConversationRepository>(),
+      sl<StartRun>(),
+      sl<RunCubit>(),
+      sl<SettingsCubit>(),
+    ),
   );
   sl.registerLazySingleton(
     () => ChatCubit(
@@ -139,6 +188,12 @@ Future<void> configureDependencies({
       sl<StartRun>(),
       sl<RunCubit>(),
       sl<SettingsCubit>(),
+      sl<PermissionCubit>(),
+      sl<TicketsCubit>(),
     ),
+  );
+  // Factory: each Diff Inspector opens a fresh cubit.
+  sl.registerFactory(
+    () => DiffCubit(sl<GetRunDiff>(), sl<ApplyRun>()),
   );
 }

@@ -1,5 +1,6 @@
 import '../../core/utils/result.dart';
 import '../entities/conversation.dart';
+import '../entities/diff.dart';
 import '../entities/run.dart';
 import '../entities/timeline_event.dart';
 
@@ -45,11 +46,21 @@ abstract class RunRepository {
   /// Opens POST /api/runs and yields parsed timeline events until the stream ends.
   Stream<TimelineEventEntity> startRun(StartRunParams params);
 
-  Future<Result<RunEntity>> applyRun(String runId);
+  /// Apply patch. Empty [paths] means apply-all is forbidden by UI — pass
+  /// explicit paths for selective apply, or null for full bundle when allowed.
+  Future<Result<RunEntity>> applyRun(
+    String runId, {
+    List<String>? paths,
+    bool force = false,
+  });
 
   Future<Result<RunEntity>> cancelRun(String runId);
 
   Future<Result<void>> retryRun(String runId);
 
   Future<Result<void>> moreCycles(String runId, {required int extraRounds});
+
+  Future<Result<DiffPayloadEntity>> getDiff(String runId);
+
+  Future<Result<Map<String, dynamic>>> getReport(String runId);
 }

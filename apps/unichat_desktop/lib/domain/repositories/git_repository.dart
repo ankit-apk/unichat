@@ -27,9 +27,18 @@ class GitStatusEntity extends Equatable {
       [folder, branch, dirty, ahead, behind, head, raw];
 }
 
-/// Port for GET /api/git/* (optional UI).
+/// Port for GET/POST /api/git/* (optional UI).
 abstract class GitRepository {
   Future<Result<GitStatusEntity>> status(String folder);
 
+  /// Local branch names (remotes filtered when the API returns objects).
   Future<Result<List<String>>> branches(String folder);
+
+  Future<Result<GitStatusEntity>> checkout(String folder, String branch);
+
+  Future<Result<GitStatusEntity>> createBranch(
+    String folder,
+    String name, {
+    bool checkout = true,
+  });
 }

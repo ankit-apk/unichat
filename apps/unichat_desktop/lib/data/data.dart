@@ -14,6 +14,7 @@ export 'models/timeline_event_model.dart';
 export 'repositories/auth_repository_impl.dart';
 export 'repositories/conversation_repository_impl.dart';
 export 'repositories/git_repository_impl.dart';
+export 'repositories/permission_repository_impl.dart';
 export 'repositories/project_repository_impl.dart';
 export 'repositories/run_repository_impl.dart';
 export 'repositories/settings_repository_impl.dart';

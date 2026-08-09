@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -13,12 +14,18 @@ import '../../domain/entities/workflow.dart';
 import '../bloc/chat/chat_cubit.dart';
 import '../bloc/connection/connection_cubit.dart';
 import '../bloc/conversations/conversations_cubit.dart';
+import '../bloc/git/git_cubit.dart';
+import '../bloc/permission/permission_cubit.dart';
 import '../bloc/run/run_cubit.dart';
 import '../bloc/settings/settings_cubit.dart';
 import '../bloc/theme/theme_cubit.dart';
+import '../bloc/tickets/tickets_cubit.dart';
+import '../router/app_router.dart';
 import '../widgets/composer_bar.dart';
 import '../widgets/conversation_tile.dart';
+import '../widgets/git_status_bar.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/permission_dialog.dart';
 import '../widgets/run_summary_card.dart';
 
 /// Desktop shell matching web `super-shell`: left-rail | center-stage | right-rail.
@@ -34,6 +41,8 @@ class _HomePageState extends State<HomePage> {
   String _query = '';
   bool _rightOpen = false;
   bool _projectOpen = false;
+  String? _permissionDialogId;
+  bool _permissionDialogOpen = false;
 
   @override
   void initState() {
@@ -45,14 +54,68 @@ class _HomePageState extends State<HomePage> {
         await context.read<ConversationsCubit>().load();
         if (!mounted) return;
         await context.read<SettingsCubit>().load();
+        if (!mounted) return;
+        final settingsCubit = context.read<SettingsCubit>();
+        final gitCubit = context.read<GitCubit>();
+        final ticketsCubit = context.read<TicketsCubit>();
+        final conversationsCubit = context.read<ConversationsCubit>();
+        final folder = settingsCubit.state.settings.defaultFolder;
+        if (folder.isNotEmpty) {
+          await gitCubit.load(folder);
+        }
+        if (!mounted) return;
+        final selected = conversationsCubit.state.selected;
+        if (selected != null) {
+          await ticketsCubit.load(selected);
+          final chatFolder = selected.folder.isNotEmpty
+              ? selected.folder
+              : folder;
+          if (chatFolder.isNotEmpty) {
+            await gitCubit.load(chatFolder);
+          }
+        }
       }
     });
+  }
+
+  Future<void> _openConversation(ConversationEntity c) async {
+    context.read<ConversationsCubit>().select(c.id);
+    await context.read<ChatCubit>().openConversation(c);
+    if (!mounted) return;
+    await context.read<TicketsCubit>().load(c);
+    if (!mounted) return;
+    final folder = c.folder.isNotEmpty
+        ? c.folder
+        : context.read<SettingsCubit>().state.settings.defaultFolder;
+    await context.read<GitCubit>().load(folder);
   }
 
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _onPermissionRequest(PermissionUiState perm) async {
+    final req = perm.current;
+    if (req == null) {
+      _permissionDialogId = null;
+      return;
+    }
+    if (_permissionDialogOpen || _permissionDialogId == req.id) return;
+    _permissionDialogOpen = true;
+    _permissionDialogId = req.id;
+    final optionId = await PermissionDialog.show(context, request: req);
+    _permissionDialogOpen = false;
+    if (!mounted) return;
+    if (optionId != null) {
+      await context.read<PermissionCubit>().resolve(optionId);
+    }
+    // Allow re-show if still pending after a failed resolve.
+    if (mounted &&
+        context.read<PermissionCubit>().state.current?.id == req.id) {
+      _permissionDialogId = null;
+    }
   }
 
   Future<void> _newChat() async {
@@ -187,11 +250,17 @@ class _HomePageState extends State<HomePage> {
         );
     if (conv != null && mounted) {
       await chatCubit.openConversation(conv);
+      if (!mounted) return;
+      await context.read<TicketsCubit>().load(conv);
+      if (!mounted) return;
+      await context.read<GitCubit>().load(folder);
     }
   }
 
   Future<void> _onFolderDropped(String path) async {
     await context.read<SettingsCubit>().applyProjectFolder(path);
+    if (!mounted) return;
+    await context.read<GitCubit>().load(path);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Project folder: $path')),
@@ -200,35 +269,47 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: context.uni.bg,
-      body: Row(
-        children: [
-          _LeftRail(
-            search: _search,
-            query: _query,
-            projectOpen: _projectOpen,
-            onQuery: (q) => setState(() => _query = q.toLowerCase()),
-            onToggleProject: () => setState(() => _projectOpen = !_projectOpen),
-            onNewChat: _newChat,
-            onSettings: () => context.push('/settings'),
-            onFolderDropped: _onFolderDropped,
-          ),
-          Expanded(
-            child: _CenterStage(
-              rightOpen: _rightOpen,
-              onToggleRight: () {
-                setState(() => _rightOpen = !_rightOpen);
-              },
+    return BlocListener<PermissionCubit, PermissionUiState>(
+      listenWhen: (prev, next) => prev.current?.id != next.current?.id,
+      listener: (context, state) {
+        if (state.current != null) {
+          unawaited(_onPermissionRequest(state));
+        } else {
+          _permissionDialogId = null;
+        }
+      },
+      child: Scaffold(
+        backgroundColor: context.uni.bg,
+        body: Row(
+          children: [
+            _LeftRail(
+              search: _search,
+              query: _query,
+              projectOpen: _projectOpen,
+              onQuery: (q) => setState(() => _query = q.toLowerCase()),
+              onToggleProject: () =>
+                  setState(() => _projectOpen = !_projectOpen),
+              onNewChat: _newChat,
+              onSettings: () => context.push('/settings'),
               onFolderDropped: _onFolderDropped,
             ),
-          ),
-          if (_rightOpen) const _RightRail(),
-        ],
+            Expanded(
+              child: _CenterStage(
+                rightOpen: _rightOpen,
+                onToggleRight: () {
+                  setState(() => _rightOpen = !_rightOpen);
+                },
+                onFolderDropped: _onFolderDropped,
+              ),
+            ),
+            if (_rightOpen) const _RightRail(),
+          ],
+        ),
       ),
     );
   }
 }
+
 
 // ─── Left rail (web `.left-rail`) ───────────────────────────────────────────
 
@@ -489,9 +570,10 @@ class _LeftRail extends StatelessWidget {
                       return ConversationTile(
                         conversation: c,
                         selected: c.id == state.selectedId,
-                        onTap: () async {
-                          context.read<ConversationsCubit>().select(c.id);
-                          await context.read<ChatCubit>().openConversation(c);
+                        onTap: () {
+                          context
+                              .findAncestorStateOfType<_HomePageState>()
+                              ?._openConversation(c);
                         },
                       );
                     },
@@ -744,6 +826,35 @@ class _CenterStage extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                BlocBuilder<TicketsCubit, TicketsUiState>(
+                  builder: (context, tickets) {
+                    final count = tickets.plan?.tickets.length ??
+                        selected?.plan?.tickets.length ??
+                        0;
+                    if (count == 0) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: ActionChip(
+                        avatar: Icon(
+                          Icons.view_kanban_outlined,
+                          size: 16,
+                          color: context.uni.accent,
+                        ),
+                        label: Text(
+                          'Tickets · $count',
+                          style: GoogleFonts.outfit(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: context.uni.textSoft,
+                          ),
+                        ),
+                        backgroundColor: context.uni.accentSoft,
+                        side: BorderSide(color: context.uni.border),
+                        onPressed: () => context.push('/tickets'),
+                      ),
+                    );
+                  },
+                ),
                 IconButton(
                   tooltip: rightOpen ? 'Hide inspector' : 'Show inspector',
                   onPressed: onToggleRight,
@@ -759,10 +870,20 @@ class _CenterStage extends StatelessWidget {
                   onPressed: () async {
                     final convCubit = context.read<ConversationsCubit>();
                     final chatCubit = context.read<ChatCubit>();
+                    final ticketsCubit = context.read<TicketsCubit>();
+                    final gitCubit = context.read<GitCubit>();
+                    final settingsCubit = context.read<SettingsCubit>();
                     await convCubit.load();
                     final c = convCubit.state.selected;
                     if (c != null) {
                       await chatCubit.openConversation(c);
+                      await ticketsCubit.load(c);
+                      final folder = c.folder.isNotEmpty
+                          ? c.folder
+                          : settingsCubit.state.settings.defaultFolder;
+                      await gitCubit.load(folder);
+                    } else {
+                      await gitCubit.refresh();
                     }
                   },
                   icon: const Icon(Icons.refresh, size: 18),
@@ -819,10 +940,22 @@ class _CenterStage extends StatelessWidget {
 
           BlocBuilder<RunCubit, RunUiState>(
             builder: (context, runState) {
+              final folder = context.watch<ChatCubit>().state.folder;
+              final settingsFolder =
+                  context.watch<SettingsCubit>().state.settings.defaultFolder;
+              final projectFolder =
+                  folder.isNotEmpty ? folder : settingsFolder;
               return RunSummaryCard(
                 state: runState,
                 onApply: () => context.read<RunCubit>().apply(),
                 onCancel: () => context.read<RunCubit>().cancel(),
+                onReviewChanges: runState.runId == null
+                    ? null
+                    : () => pushDiffInspector(
+                          context,
+                          runId: runState.runId!,
+                          folder: projectFolder,
+                        ),
               );
             },
           ),
@@ -847,6 +980,9 @@ class _CenterStage extends StatelessWidget {
               );
             },
           ),
+
+          // Git branch bar (bottom of center stage)
+          const GitStatusBar(),
         ],
       ),
     );
@@ -869,6 +1005,14 @@ class _RightRail extends StatelessWidget {
         ),
         child: BlocBuilder<RunCubit, RunUiState>(
           builder: (context, runState) {
+            final folder = context.watch<ChatCubit>().state.folder;
+            final settingsFolder =
+                context.watch<SettingsCubit>().state.settings.defaultFolder;
+            final projectFolder =
+                folder.isNotEmpty ? folder : settingsFolder;
+            final canReview = runState.runId != null &&
+                (runState.changeCount > 0 || runState.canApply);
+
             return Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -893,6 +1037,21 @@ class _RightRail extends StatelessWidget {
                       color: context.uni.textSoft,
                     ),
                   ),
+                  if (canReview) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.tonalIcon(
+                        onPressed: () => pushDiffInspector(
+                          context,
+                          runId: runState.runId!,
+                          folder: projectFolder,
+                        ),
+                        icon: const Icon(Icons.difference_outlined, size: 16),
+                        label: const Text('Review changes'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   Text(
                     'STATUS',

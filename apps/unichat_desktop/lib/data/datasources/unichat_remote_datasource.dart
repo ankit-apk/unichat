@@ -121,11 +121,56 @@ class UnichatRemoteDatasource {
     final res = await _dio.post<dynamic>(
       '${ApiConstants.runsPath}/$id/apply',
       data: {
-        'paths': ?paths,
+        if (paths != null) 'paths': paths,
         if (force) 'force': true,
       },
     );
     return asJsonMap(res.data, context: 'apply run');
+  }
+
+  Future<Map<String, dynamic>> listPermissions({String? conversationId}) async {
+    final res = await _dio.get<dynamic>(
+      '/api/permissions',
+      queryParameters: {
+        if (conversationId != null) 'conversationId': conversationId,
+      },
+    );
+    return asJsonMap(res.data, context: 'permissions');
+  }
+
+  Future<Map<String, dynamic>> resolvePermission(
+    String id,
+    String optionId,
+  ) async {
+    final res = await _dio.post<dynamic>(
+      '/api/permissions/$id/resolve',
+      data: {'optionId': optionId},
+    );
+    return asJsonMap(res.data, context: 'permission resolve');
+  }
+
+  Future<Map<String, dynamic>> gitCheckout(String folder, String branch) async {
+    final res = await _dio.post<dynamic>(
+      '/api/git/checkout',
+      data: {'folder': folder, 'name': branch},
+    );
+    return asJsonMap(res.data, context: 'git checkout');
+  }
+
+  Future<Map<String, dynamic>> gitCreateBranch(
+    String folder,
+    String name, {
+    bool checkout = true,
+  }) async {
+    final res = await _dio.post<dynamic>(
+      '/api/git/create-branch',
+      data: {
+        'folder': folder,
+        'name': name,
+        'checkout': checkout,
+      },
+    );
+    return asJsonMap(res.data, context: 'git create-branch');
   }
 
   Future<Map<String, dynamic>> cancelRun(String id) async {

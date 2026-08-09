@@ -11,8 +11,10 @@ import '../../../domain/repositories/run_repository.dart';
 import '../../../domain/usecases/get_timeline.dart';
 import '../../../domain/usecases/recipe_cast_line.dart';
 import '../../../domain/usecases/start_run.dart';
+import '../permission/permission_cubit.dart';
 import '../run/run_cubit.dart';
 import '../settings/settings_cubit.dart';
+import '../tickets/tickets_cubit.dart';
 
 class ChatState extends Equatable {
   const ChatState({
@@ -85,12 +87,16 @@ class ChatCubit extends Cubit<ChatState> {
     this._startRun,
     this._runCubit,
     this._settingsCubit,
+    this._permissionCubit,
+    this._ticketsCubit,
   ) : super(const ChatState());
 
   final GetTimeline _getTimeline;
   final StartRun _startRun;
   final RunCubit _runCubit;
   final SettingsCubit _settingsCubit;
+  final PermissionCubit _permissionCubit;
+  final TicketsCubit _ticketsCubit;
 
   StreamSubscription? _runSub;
 
@@ -125,6 +131,8 @@ class ChatCubit extends Cubit<ChatState> {
   Future<void> openConversation(ConversationEntity? conversation) async {
     await _runSub?.cancel();
     _runSub = null;
+    _permissionCubit.stopPolling();
+    _permissionCubit.clear();
     if (conversation == null) {
       emit(const ChatState());
       _runCubit.reset();
@@ -217,6 +225,7 @@ class ChatCubit extends Cubit<ChatState> {
     );
 
     _runCubit.reset();
+    _permissionCubit.clear();
     await _runSub?.cancel();
 
     final stream = _startRun(
@@ -231,6 +240,9 @@ class ChatCubit extends Cubit<ChatState> {
       ),
     );
 
+    // Poll pending permissions while the run stream is active.
+    _permissionCubit.startPolling(conversationId: state.conversationId);
+
     _runSub = stream.listen(
       (event) {
         if (event.runId != null && _runCubit.state.runId == null) {
@@ -242,6 +254,15 @@ class ChatCubit extends Cubit<ChatState> {
           );
         }
         _runCubit.ingestEvent(event);
+
+        // Forward permission stream events to PermissionCubit.
+        final kind = event.kind.toLowerCase();
+        if (kind == 'permission' || kind == 'awaiting_permission') {
+          _permissionCubit.ingestEvent(event);
+        }
+        if (kind == 'plan_ready' || kind == 'plan') {
+          _ticketsCubit.ingestTimelineEvent(event);
+        }
 
         // Chat transcript: final_reply, user, failures — not process steps.
         // (Bugfix: old filter only allowed system/orchestrator actors, so
@@ -258,12 +279,18 @@ class ChatCubit extends Cubit<ChatState> {
         if (event.conversationId.isNotEmpty &&
             state.conversationId == null) {
           emit(state.copyWith(conversationId: event.conversationId));
+          // Re-scope permission poll once conversation id is known.
+          _permissionCubit.startPolling(
+            conversationId: event.conversationId,
+          );
         }
       },
       onError: (Object e) {
+        _permissionCubit.stopPolling();
         emit(state.copyWith(sending: false, error: e.toString()));
       },
       onDone: () async {
+        _permissionCubit.stopPolling();
         emit(state.copyWith(sending: false));
         // Reload persisted timeline so final_reply / fullText are complete.
         final cid = state.conversationId;
@@ -284,6 +311,7 @@ class ChatCubit extends Cubit<ChatState> {
   @override
   Future<void> close() async {
     await _runSub?.cancel();
+    _permissionCubit.stopPolling();
     return super.close();
   }
 }

@@ -1,5 +1,6 @@
 import '../../core/utils/result.dart';
 import '../../domain/entities/conversation.dart';
+import '../../domain/entities/diff.dart';
 import '../../domain/entities/run.dart';
 import '../../domain/entities/timeline_event.dart';
 import '../../domain/repositories/run_repository.dart';
@@ -164,10 +165,38 @@ class RunRepositoryImpl implements RunRepository {
   }
 
   @override
-  Future<Result<RunEntity>> applyRun(String runId) async {
+  Future<Result<RunEntity>> applyRun(
+    String runId, {
+    List<String>? paths,
+    bool force = false,
+  }) async {
     try {
-      final json = await _remote.applyRun(runId);
+      final json = await _remote.applyRun(
+        runId,
+        paths: paths,
+        force: force,
+      );
       return Success(RunModel.fromJson(json).toEntity());
+    } catch (e) {
+      return Err(mapAnyError(e));
+    }
+  }
+
+  @override
+  Future<Result<DiffPayloadEntity>> getDiff(String runId) async {
+    try {
+      final json = await _remote.getRunDiff(runId);
+      return Success(DiffPayloadEntity.fromJson(json));
+    } catch (e) {
+      return Err(mapAnyError(e));
+    }
+  }
+
+  @override
+  Future<Result<Map<String, dynamic>>> getReport(String runId) async {
+    try {
+      final json = await _remote.getRunReport(runId);
+      return Success(json);
     } catch (e) {
       return Err(mapAnyError(e));
     }

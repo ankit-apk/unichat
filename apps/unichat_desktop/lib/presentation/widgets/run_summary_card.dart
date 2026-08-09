@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/entities/cast_row.dart';
 import '../../domain/entities/run.dart';
 import '../bloc/run/run_cubit.dart';
+import 'evidence_dialog.dart';
 
 /// Durable run outcome card — web `.run-summary`.
 class RunSummaryCard extends StatelessWidget {
@@ -13,11 +14,15 @@ class RunSummaryCard extends StatelessWidget {
     required this.state,
     required this.onApply,
     required this.onCancel,
+    this.onReviewChanges,
   });
 
   final RunUiState state;
   final VoidCallback onApply;
   final VoidCallback onCancel;
+
+  /// Opens Diff Inspector when a run has a patch to review.
+  final VoidCallback? onReviewChanges;
 
   bool get _visible =>
       state.runId != null ||
@@ -25,6 +30,11 @@ class RunSummaryCard extends StatelessWidget {
       state.castRows.isNotEmpty ||
       state.canApply ||
       state.error != null;
+
+  bool get _canReview =>
+      onReviewChanges != null &&
+      state.runId != null &&
+      (state.changeCount > 0 || state.canApply);
 
   @override
   Widget build(BuildContext context) {
@@ -135,10 +145,22 @@ class RunSummaryCard extends StatelessWidget {
                   ),
                 ),
               ],
-              if (state.canApply || canCancel) ...[
+              if (state.canApply ||
+                  canCancel ||
+                  _canReview ||
+                  state.runId != null) ...[
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (_canReview)
+                      OutlinedButton.icon(
+                        onPressed: onReviewChanges,
+                        icon: const Icon(Icons.difference_outlined, size: 16),
+                        label: const Text('Review changes'),
+                      ),
                     if (state.canApply)
                       FilledButton(
                         onPressed: state.applying ? null : onApply,
@@ -146,13 +168,23 @@ class RunSummaryCard extends StatelessWidget {
                           state.applying ? 'Applying…' : 'Apply to project',
                         ),
                       ),
-                    if (state.canApply && canCancel) const SizedBox(width: 8),
                     if (canCancel)
                       TextButton(
                         onPressed: onCancel,
                         child: Text(
                           'Stop',
                           style: GoogleFonts.outfit(color: context.uni.danger),
+                        ),
+                      ),
+                    if (state.runId != null)
+                      TextButton(
+                        onPressed: () => showEvidenceDialog(
+                          context,
+                          runId: state.runId!,
+                        ),
+                        child: Text(
+                          'Evidence',
+                          style: GoogleFonts.outfit(color: context.uni.teal),
                         ),
                       ),
                   ],

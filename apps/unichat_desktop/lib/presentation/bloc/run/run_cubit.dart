@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/services/desktop_notifications.dart';
 import '../../../domain/entities/cast_row.dart';
 import '../../../domain/entities/run.dart';
 import '../../../domain/entities/safety_state.dart';
@@ -106,12 +109,24 @@ class RunUiState extends Equatable {
 }
 
 class RunCubit extends Cubit<RunUiState> {
-  RunCubit(this._applyRun, this._cancelRun) : super(const RunUiState());
+  RunCubit(
+    this._applyRun,
+    this._cancelRun, {
+    DesktopNotifications? notifications,
+  })  : _notifications = notifications ?? DesktopNotifications.noop,
+        super(const RunUiState());
 
   final ApplyRun _applyRun;
   final CancelRun _cancelRun;
+  final DesktopNotifications _notifications;
 
-  void reset() => emit(const RunUiState());
+  /// Dedup notifications within a single run.
+  final Set<String> _notifiedKinds = {};
+
+  void reset() {
+    _notifiedKinds.clear();
+    emit(const RunUiState());
+  }
 
   void bindRun({required String runId, String? conversationId}) {
     emit(
@@ -137,19 +152,50 @@ class RunCubit extends Cubit<RunUiState> {
     final kind = event.kind.toLowerCase();
     final payload = event.payload ?? const <String, dynamic>{};
 
+    // Prefer payload counters before phase-driven notifications.
+    if (payload['changeCount'] is num) {
+      changeCount = (payload['changeCount'] as num).toInt();
+    }
+    if (payload['runId'] != null) {
+      runId = payload['runId'].toString();
+    }
+
     if (kind == 'error' || kind == 'failed') {
       phase = RunState.failed;
       outcome = RunOutcome.failed;
       error = event.summary;
       stageLabel = 'Failed';
+      _notifyOnce('failed', () {
+        unawaited(
+          _notifications.notifyFailed(
+            detail: event.summary.isNotEmpty ? event.summary : null,
+          ),
+        );
+      });
     } else if (kind == 'cancelled' || kind == 'canceled') {
       phase = RunState.cancelled;
       outcome = RunOutcome.cancelled;
       stageLabel = 'Cancelled';
+    } else if (kind == 'permission' || kind == 'awaiting_permission') {
+      phase = RunState.awaitingPermission;
+      stageLabel = event.summary.isNotEmpty
+          ? event.summary
+          : 'Waiting for permission';
     } else if (kind == 'awaiting_approval' || kind == 'ready_to_apply') {
       phase = RunState.awaitingApproval;
       outcome = RunOutcome.changesReady;
       stageLabel = 'Ready to apply';
+      _notifyOnce('ready_to_apply', () {
+        unawaited(
+          _notifications.notifyReadyToApply(
+            detail: changeCount > 0
+                ? '$changeCount change(s) ready to apply'
+                : event.summary.isNotEmpty
+                    ? event.summary
+                    : null,
+          ),
+        );
+      });
     } else if (kind == 'apply_done' || kind == 'applied') {
       phase = RunState.completed;
       outcome = RunOutcome.applied;
@@ -163,6 +209,9 @@ class RunCubit extends Cubit<RunUiState> {
           outcome == RunOutcome.changesReady) {
         phase = RunState.awaitingApproval;
         stageLabel = 'Ready to apply';
+        _notifyOnce('ready_to_apply', () {
+          unawaited(_notifications.notifyReadyToApply());
+        });
       } else if (outcome == RunOutcome.applied) {
         phase = RunState.completed;
         stageLabel = 'Applied';
@@ -188,13 +237,6 @@ class RunCubit extends Cubit<RunUiState> {
       if (phase == RunState.created) phase = RunState.editing;
     }
 
-    if (payload['changeCount'] is num) {
-      changeCount = (payload['changeCount'] as num).toInt();
-    }
-    if (payload['runId'] != null) {
-      runId = payload['runId'].toString();
-    }
-
     final castRows = castTimelineFromEvents(
       events,
       running: phase.isRunning,
@@ -215,9 +257,31 @@ class RunCubit extends Cubit<RunUiState> {
     );
   }
 
-  Future<void> apply() async {
+  /// Public run id for navigation (e.g. Diff Inspector).
+  String? get runId => state.runId;
+
+  /// Reflect a successful apply performed outside this cubit (e.g. Diff page).
+  void markApplied({RunOutcome? outcome, int? changeCount}) {
+    emit(
+      state.copyWith(
+        applying: false,
+        clearError: true,
+        phase: RunState.completed,
+        outcome: outcome ?? RunOutcome.applied,
+        changeCount: changeCount ?? state.changeCount,
+        stageLabel: 'Applied',
+      ),
+    );
+  }
+
+  Future<void> apply({List<String>? paths, bool force = false}) async {
     final id = state.runId;
     if (id == null) return;
+    // Empty selective list is rejected by ApplyRun — never treat as apply-all.
+    if (paths != null && paths.isEmpty) {
+      emit(state.copyWith(error: 'Select at least one file to apply'));
+      return;
+    }
     emit(
       state.copyWith(
         applying: true,
@@ -226,7 +290,7 @@ class RunCubit extends Cubit<RunUiState> {
         stageLabel: 'Applying…',
       ),
     );
-    final result = await _applyRun(id);
+    final result = await _applyRun(id, paths: paths, force: force);
     result.fold(
       (f) => emit(
         state.copyWith(
@@ -273,5 +337,11 @@ class RunCubit extends Cubit<RunUiState> {
         ),
       ),
     );
+  }
+
+  void _notifyOnce(String key, void Function() fire) {
+    if (_notifiedKinds.contains(key)) return;
+    _notifiedKinds.add(key);
+    fire();
   }
 }

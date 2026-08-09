@@ -7,9 +7,12 @@ import 'injection.dart';
 import 'presentation/bloc/chat/chat_cubit.dart';
 import 'presentation/bloc/connection/connection_cubit.dart';
 import 'presentation/bloc/conversations/conversations_cubit.dart';
+import 'presentation/bloc/git/git_cubit.dart';
+import 'presentation/bloc/permission/permission_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/bloc/settings/settings_cubit.dart';
 import 'presentation/bloc/theme/theme_cubit.dart';
+import 'presentation/bloc/tickets/tickets_cubit.dart';
 import 'presentation/router/app_router.dart';
 
 class UniChatApp extends StatefulWidget {
@@ -56,7 +59,10 @@ class _UniChatAppState extends State<UniChatApp> with WidgetsBindingObserver {
         BlocProvider.value(value: getIt<ConversationsCubit>()),
         BlocProvider.value(value: getIt<SettingsCubit>()),
         BlocProvider.value(value: getIt<RunCubit>()),
+        BlocProvider.value(value: getIt<PermissionCubit>()),
         BlocProvider.value(value: getIt<ChatCubit>()),
+        BlocProvider.value(value: getIt<GitCubit>()),
+        BlocProvider.value(value: getIt<TicketsCubit>()),
       ],
       child: BlocBuilder<ThemeCubit, ThemeState>(
         builder: (context, themeState) {

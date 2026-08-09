@@ -1,5 +1,6 @@
 import '../../domain/entities/conversation.dart';
 import '../../domain/entities/plan.dart';
+import 'plan_model.dart';
 
 /// JSON DTO for conversation list / create / get / patch payloads.
 class ConversationModel {
@@ -37,8 +38,17 @@ class ConversationModel {
       }
     }
     Map<String, dynamic>? plan;
-    final planRaw = json['plan'];
-    if (planRaw is Map) plan = Map<String, dynamic>.from(planRaw);
+    final planRaw = json['plan'] ?? json['conversationPlan'];
+    if (planRaw is Map) {
+      final m = Map<String, dynamic>.from(planRaw);
+      // Some payloads nest plan under plan.plan or wrap tickets only.
+      final nested = m['plan'];
+      if (nested is Map && m['tickets'] == null) {
+        plan = Map<String, dynamic>.from(nested);
+      } else {
+        plan = m;
+      }
+    }
 
     Map<String, dynamic>? latestRun;
     final lr = json['latestRun'];
@@ -74,34 +84,12 @@ class ConversationModel {
 
   static ConversationPlanEntity? _parsePlan(Map<String, dynamic> p) {
     try {
-      final ticketsRaw = p['tickets'];
-      final tickets = <PlanTicketEntity>[];
-      if (ticketsRaw is List) {
-        for (final t in ticketsRaw) {
-          if (t is! Map) continue;
-          final m = Map<String, dynamic>.from(t);
-          tickets.add(
-            PlanTicketEntity(
-              id: m['id']?.toString() ?? '',
-              title: m['title']?.toString() ?? '',
-              description: m['description']?.toString() ?? '',
-              status: TicketStatusX.parse(m['status']?.toString()),
-              owner: m['owner']?.toString(),
-              runId: m['runId']?.toString(),
-            ),
-          );
-        }
+      // Prefer shared PlanModel mapping (goals/risks/dependsOn/activity…).
+      final entity = PlanModel.fromJson(p).toEntity();
+      if (entity.rawText.isEmpty && p['summary'] != null) {
+        return entity.copyWith(rawText: p['summary']?.toString() ?? '');
       }
-      final now = DateTime.fromMillisecondsSinceEpoch(0);
-      return ConversationPlanEntity(
-        approvalStatus:
-            PlanApprovalStatusX.parse(p['approvalStatus']?.toString()),
-        tickets: tickets,
-        rawText: p['rawText']?.toString() ?? p['summary']?.toString() ?? '',
-        createdAt: DateTime.tryParse(p['createdAt']?.toString() ?? '') ?? now,
-        updatedAt: DateTime.tryParse(p['updatedAt']?.toString() ?? '') ?? now,
-        approvedAt: DateTime.tryParse(p['approvedAt']?.toString() ?? ''),
-      );
+      return entity;
     } catch (_) {
       return null;
     }
