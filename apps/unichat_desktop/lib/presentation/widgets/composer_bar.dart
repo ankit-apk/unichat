@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../domain/entities/conversation.dart';
 import '../../domain/entities/safety_state.dart';
 import '../../domain/entities/workflow.dart';
@@ -8,6 +10,7 @@ import 'cast_strip.dart';
 import 'mode_labels.dart';
 import 'safety_badge.dart';
 
+/// Composer shell matching web `.composer-shell` + toolbar pills.
 class ComposerBar extends StatefulWidget {
   const ComposerBar({
     super.key,
@@ -82,7 +85,6 @@ class _ComposerBarState extends State<ComposerBar> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final modes = <ConversationMode>[
       ConversationMode.auto,
       ConversationMode.ask,
@@ -93,108 +95,201 @@ class _ComposerBarState extends State<ComposerBar> {
     final current = modes.contains(widget.mode.canonical)
         ? widget.mode.canonical
         : ConversationMode.auto;
+    final showRecipe = current == ConversationMode.workflow ||
+        (widget.workflowId != null && widget.workflowId!.isNotEmpty);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(top: BorderSide(color: theme.colorScheme.outline)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 10),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              DropdownButtonHideUnderline(
-                child: DropdownButton<ConversationMode>(
-                  value: current,
-                  items: modes
-                      .map(
-                        (m) => DropdownMenuItem(
-                          value: m,
-                          child: Text(conversationModeLabel(m)),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: UniColors.composerBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: UniColors.border),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Focus(
+                    onKeyEvent: _onKey,
+                    child: TextField(
+                      controller: _controller,
+                      minLines: 2,
+                      maxLines: 6,
+                      enabled: !widget.sending,
+                      onChanged: widget.onTextChanged,
+                      style: GoogleFonts.outfit(
+                        fontSize: 14,
+                        color: UniColors.text,
+                        height: 1.4,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Message UniChat…',
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                        hintStyle: GoogleFonts.outfit(
+                          fontSize: 14,
+                          color: UniColors.muted,
                         ),
-                      )
-                      .toList(),
-                  onChanged: widget.sending
-                      ? null
-                      : (m) {
-                          if (m != null) widget.onModeChanged(m);
-                        },
-                ),
-              ),
-              if (widget.mode.canonical == ConversationMode.workflow ||
-                  widget.workflows.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String?>(
-                      isExpanded: true,
-                      hint: const Text('Team recipe'),
-                      value: widget.workflowId,
-                      items: [
-                        const DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text('No recipe'),
-                        ),
-                        ...widget.workflows.map(
-                          (w) => DropdownMenuItem<String?>(
-                            value: w.id,
-                            child: Text(
-                              w.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _PillDropdown<ConversationMode>(
+                        value: current,
+                        items: modes,
+                        labelOf: conversationModeLabel,
+                        onChanged: widget.sending
+                            ? null
+                            : (m) {
+                                if (m != null) widget.onModeChanged(m);
+                              },
+                      ),
+                      if (showRecipe || widget.workflows.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: _PillDropdown<String?>(
+                            value: widget.workflowId,
+                            items: [
+                              null,
+                              ...widget.workflows.map((w) => w.id),
+                            ],
+                            labelOf: (id) {
+                              if (id == null) {
+                                return current == ConversationMode.workflow
+                                    ? '— Choose team recipe —'
+                                    : 'Off (stock path)';
+                              }
+                              return widget.workflows
+                                  .firstWhere(
+                                    (w) => w.id == id,
+                                    orElse: () => widget.workflows.first,
+                                  )
+                                  .name;
+                            },
+                            onChanged:
+                                widget.sending ? null : widget.onWorkflowChanged,
                           ),
                         ),
                       ],
-                      onChanged: widget.sending
-                          ? null
-                          : widget.onWorkflowChanged,
-                    ),
+                      const Spacer(),
+                      _SendButton(
+                        sending: widget.sending,
+                        enabled: !widget.sending &&
+                            widget.text.trim().isNotEmpty,
+                        onPressed: widget.onSend,
+                      ),
+                    ],
                   ),
-                ),
-              ] else
-                const Spacer(),
-            ],
-          ),
-          if (widget.mode.canonical == ConversationMode.workflow)
-            CastStrip(labels: widget.castLabels),
-          const SizedBox(height: 8),
-          Focus(
-            onKeyEvent: _onKey,
-            child: TextField(
-              controller: _controller,
-              minLines: 2,
-              maxLines: 6,
-              enabled: !widget.sending,
-              onChanged: widget.onTextChanged,
-              decoration: const InputDecoration(
-                hintText:
-                    'Message UniChat… (Enter to send, Shift+Enter newline)',
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              SafetyBadge(state: widget.safety),
-              const Spacer(),
-              FilledButton.icon(
-                onPressed: widget.sending || widget.text.trim().isEmpty
-                    ? null
-                    : widget.onSend,
-                icon: widget.sending
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send, size: 16),
-                label: Text(widget.sending ? 'Sending…' : 'Send'),
-              ),
-            ],
-          ),
+          if (current == ConversationMode.workflow)
+            CastStrip(labels: widget.castLabels),
+          const SizedBox(height: 8),
+          SafetyBadge(state: widget.safety),
         ],
+      ),
+    );
+  }
+}
+
+class _PillDropdown<T> extends StatelessWidget {
+  const _PillDropdown({
+    required this.value,
+    required this.items,
+    required this.labelOf,
+    required this.onChanged,
+  });
+
+  final T value;
+  final List<T> items;
+  final String Function(T) labelOf;
+  final ValueChanged<T?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: UniColors.panelSoft,
+        borderRadius: BorderRadius.circular(UniColors.radiusPill),
+        border: Border.all(color: UniColors.border),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          icon: const Icon(Icons.expand_more, size: 16, color: UniColors.muted),
+          dropdownColor: UniColors.panel,
+          style: GoogleFonts.outfit(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: UniColors.textSoft,
+          ),
+          items: items
+              .map(
+                (m) => DropdownMenuItem(
+                  value: m,
+                  child: Text(labelOf(m), overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+class _SendButton extends StatelessWidget {
+  const _SendButton({
+    required this.sending,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final bool sending;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: enabled ? UniColors.accent : UniColors.panelActive,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: enabled ? onPressed : null,
+        child: SizedBox(
+          width: 36,
+          height: 36,
+          child: Center(
+            child: sending
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: UniColors.text,
+                    ),
+                  )
+                : Icon(
+                    Icons.arrow_upward_rounded,
+                    size: 18,
+                    color: enabled ? UniColors.text : UniColors.muted,
+                  ),
+          ),
+        ),
       ),
     );
   }

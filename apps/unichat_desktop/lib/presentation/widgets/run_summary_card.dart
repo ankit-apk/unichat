@@ -1,119 +1,214 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../domain/entities/cast_row.dart';
 import '../../domain/entities/run.dart';
 import '../bloc/run/run_cubit.dart';
 
+/// Durable run outcome card — web `.run-summary`.
 class RunSummaryCard extends StatelessWidget {
   const RunSummaryCard({
     super.key,
     required this.state,
-    this.onApply,
-    this.onCancel,
+    required this.onApply,
+    required this.onCancel,
   });
 
   final RunUiState state;
-  final VoidCallback? onApply;
-  final VoidCallback? onCancel;
+  final VoidCallback onApply;
+  final VoidCallback onCancel;
+
+  bool get _visible =>
+      state.runId != null ||
+      state.stageLabel != null ||
+      state.castRows.isNotEmpty ||
+      state.canApply ||
+      state.error != null;
 
   @override
   Widget build(BuildContext context) {
-    if (state.runId == null && state.phase == RunState.created) {
-      return const SizedBox.shrink();
-    }
+    if (!_visible) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.bolt_outlined,
-                  size: 18,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    state.stageLabel ?? state.phase.name,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                ),
-                if (state.changeCount > 0)
-                  Text(
-                    '${state.changeCount} change${state.changeCount == 1 ? '' : 's'}',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.secondary,
-                    ),
-                  ),
-              ],
-            ),
-            if (state.castRows.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                'Cast',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                ),
-              ),
-              const SizedBox(height: 6),
-              ...state.castRows.map(
-                (row) => Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    children: [
-                      Icon(
-                        switch (row.state) {
-                          CastRowState.done => Icons.check_circle_outline,
-                          CastRowState.active => Icons.timelapse,
-                          CastRowState.pending => Icons.radio_button_unchecked,
-                        },
-                        size: 14,
-                        color: theme.colorScheme.secondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(row.label, style: theme.textTheme.bodySmall),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            if (state.error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                state.error!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: const Color(0xFFF87171),
-                ),
-              ),
-            ],
-            if (state.canApply || state.isActive) ...[
-              const SizedBox(height: 12),
+    final isError = state.phase == RunState.failed ||
+        state.phase == RunState.quarantined ||
+        state.error != null;
+    final isWarning = state.phase == RunState.awaitingMoreCycles ||
+        state.phase == RunState.awaitingPermission;
+    final title = state.stageLabel ??
+        (state.canApply
+            ? 'Ready to apply'
+            : state.phase == RunState.completed
+                ? 'Complete'
+                : 'Run');
+    final subtitle = state.error ??
+        (state.changeCount > 0
+            ? '${state.changeCount} change(s) in isolation'
+            : null);
+    final canCancel = state.isActive || state.applying;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: UniColors.panel,
+          borderRadius: BorderRadius.circular(UniColors.radiusLg),
+          border: Border.all(color: UniColors.border),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Row(
                 children: [
-                  if (state.canApply)
-                    FilledButton(
-                      onPressed: state.applying ? null : onApply,
-                      child: Text(state.applying ? 'Applying…' : 'Apply'),
+                  _icon(isError: isError, isWarning: isWarning),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: GoogleFonts.outfit(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: UniColors.text,
+                          ),
+                        ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            style: GoogleFonts.outfit(
+                              fontSize: 12,
+                              color: UniColors.mutedStrong,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  if (state.canApply) const SizedBox(width: 8),
-                  if (state.isActive || state.canApply)
-                    OutlinedButton(
-                      onPressed: onCancel,
-                      child: const Text('Cancel'),
-                    ),
+                  ),
                 ],
               ),
+              if (state.castRows.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: UniColors.panelSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: UniColors.border),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Column(
+                      children: [
+                        for (final row in state.castRows)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              children: [
+                                _castDot(row.state),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    row.label,
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 12,
+                                      fontWeight: row.state == CastRowState.active
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: row.state == CastRowState.pending
+                                          ? UniColors.muted
+                                          : UniColors.textSoft,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (state.canApply || canCancel) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    if (state.canApply)
+                      FilledButton(
+                        onPressed: state.applying ? null : onApply,
+                        child: Text(
+                          state.applying ? 'Applying…' : 'Apply to project',
+                        ),
+                      ),
+                    if (state.canApply && canCancel) const SizedBox(width: 8),
+                    if (canCancel)
+                      TextButton(
+                        onPressed: onCancel,
+                        child: Text(
+                          'Stop',
+                          style: GoogleFonts.outfit(color: UniColors.danger),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _icon({required bool isError, required bool isWarning}) {
+    final color = isError
+        ? UniColors.danger
+        : isWarning
+            ? UniColors.warning
+            : UniColors.success;
+    return Container(
+      width: 28,
+      height: 28,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        isError || isWarning ? '!' : '✓',
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w700,
+          fontSize: 14,
+        ),
+      ),
+    );
+  }
+
+  Widget _castDot(CastRowState state) {
+    Color c = UniColors.border;
+    if (state == CastRowState.done) c = UniColors.teal;
+    if (state == CastRowState.active) c = UniColors.accent;
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: state == CastRowState.pending ? Colors.transparent : c,
+        border: Border.all(color: c, width: 1.5),
+        boxShadow: state == CastRowState.active
+            ? [
+                BoxShadow(
+                  color: UniColors.accent.withValues(alpha: 0.35),
+                  blurRadius: 6,
+                ),
+              ]
+            : null,
       ),
     );
   }

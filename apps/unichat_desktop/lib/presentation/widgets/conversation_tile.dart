@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../domain/entities/conversation.dart';
 import 'mode_labels.dart';
 
-class ConversationTile extends StatelessWidget {
+/// Session row matching web `.session-list` item.
+class ConversationTile extends StatefulWidget {
   const ConversationTile({
     super.key,
     required this.conversation,
@@ -16,48 +19,69 @@ class ConversationTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<ConversationTile> createState() => _ConversationTileState();
+}
+
+class _ConversationTileState extends State<ConversationTile> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final border = theme.colorScheme.outline;
-    return Material(
-      color: selected
-          ? theme.colorScheme.primary.withValues(alpha: 0.12)
-          : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            border: Border(
-              left: BorderSide(
-                color: selected ? theme.colorScheme.primary : Colors.transparent,
-                width: 3,
-              ),
-              bottom: BorderSide(color: border.withValues(alpha: 0.4)),
+    final c = widget.conversation;
+    final bg = widget.selected
+        ? UniColors.panelActive
+        : _hover
+            ? UniColors.panelHover
+            : Colors.transparent;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(UniColors.radius),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(UniColors.radius),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  c.title.isEmpty ? 'Untitled' : c.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    height: 1.3,
+                    color: UniColors.text,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _metaLine(c),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 11,
+                    color: UniColors.muted,
+                  ),
+                ),
+              ],
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                conversation.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                conversationModeLabel(conversation.mode),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-                ),
-              ),
-            ],
           ),
         ),
       ),
     );
+  }
+
+  String _metaLine(ConversationEntity c) {
+    final mode = conversationModeLabel(c.mode);
+    final folder = c.folder.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty);
+    final leaf = folder.isEmpty ? '' : folder.last;
+    if (leaf.isEmpty) return mode;
+    return '$mode · $leaf';
   }
 }

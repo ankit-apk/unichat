@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../domain/entities/timeline_event.dart';
 
+/// Chat bubble aligned with web transcript (user right / agent left).
 class MessageBubble extends StatelessWidget {
   const MessageBubble({super.key, required this.message});
 
@@ -9,54 +12,67 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isUser = message.actor == TimelineActor.user;
-    final align =
-        isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-    final bg = isUser
-        ? theme.colorScheme.primary.withValues(alpha: 0.18)
-        : theme.colorScheme.surface;
-    final border = isUser
-        ? theme.colorScheme.primary.withValues(alpha: 0.35)
-        : theme.colorScheme.outline;
-
+    final isUser = message.actor == TimelineActor.user ||
+        message.kind == 'user_prompt';
     final actorLabel = switch (message.actor) {
       TimelineActor.user => 'You',
       TimelineActor.grok => 'Grok',
       TimelineActor.codex => 'Codex',
-      TimelineActor.orchestrator => 'Orchestrator',
-      TimelineActor.system => 'System',
+      TimelineActor.orchestrator => 'UniChat',
+      TimelineActor.system =>
+        message.kind == 'final_reply' ? 'UniChat' : 'System',
     };
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Column(
-        crossAxisAlignment: align,
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+      child: Row(
+        mainAxisAlignment:
+            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            actorLabel,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-            ),
-          ),
-          const SizedBox(height: 4),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.sizeOf(context).width * 0.55,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: border),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.52,
               ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: SelectableText(
-                  message.summary,
-                  style: theme.textTheme.bodyMedium,
-                ),
+              child: Column(
+                crossAxisAlignment:
+                    isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    actorLabel,
+                    style: GoogleFonts.outfit(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: UniColors.muted,
+                      letterSpacing: 0.02,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: isUser
+                          ? UniColors.userMsgBg
+                          : UniColors.systemBg,
+                      borderRadius: BorderRadius.circular(UniColors.radiusLg),
+                      border: Border.all(color: UniColors.border),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: SelectableText(
+                        message.summary,
+                        style: GoogleFonts.outfit(
+                          fontSize: 14,
+                          height: 1.45,
+                          color: UniColors.textSoft,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
