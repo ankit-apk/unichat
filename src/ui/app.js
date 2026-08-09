@@ -1331,9 +1331,13 @@ function updateComposerChrome(mode) {
   if (workflowOpt) workflowOpt.hidden = !showWorkflow;
   const wfControl = $("workflow-control");
   if (wfControl) {
-    // Show workflow picker only when mode is Workflow or a recipe is already selected
+    // Only when user is in Workflow mode or has explicitly chosen a recipe
     const recipeOn = Boolean($("chat-workflow")?.value);
-    wfControl.hidden = !(showWorkflow && (m === "workflow" || recipeOn));
+    wfControl.hidden = !(m === "workflow" || recipeOn);
+    if (m === "workflow" && showWorkflow && !recipeOn) {
+      // surface picker so they can pick a recipe
+      wfControl.hidden = false;
+    }
   }
   const planWrap = $("opt-plan-review-wrap");
   const askWrap = $("opt-ask-review-wrap");
