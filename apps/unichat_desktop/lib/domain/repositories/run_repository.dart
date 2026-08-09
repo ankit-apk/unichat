@@ -1,0 +1,55 @@
+import '../../core/utils/result.dart';
+import '../entities/conversation.dart';
+import '../entities/run.dart';
+import '../entities/timeline_event.dart';
+
+/// Parameters for POST /api/runs (NDJSON stream).
+class StartRunParams {
+  const StartRunParams({
+    required this.folder,
+    required this.prompt,
+    this.conversationId,
+    this.title,
+    this.mode,
+    this.workflowId,
+    this.ticketId,
+    this.baselineMode,
+    this.testCommand,
+    this.maxRounds,
+    this.autoApply,
+    this.autoApprovePermissions,
+    this.forceNewSessions = false,
+  });
+
+  final String folder;
+  final String prompt;
+  final String? conversationId;
+  final String? title;
+  final ConversationMode? mode;
+  final String? workflowId;
+  final String? ticketId;
+  final String? baselineMode;
+  final String? testCommand;
+  final int? maxRounds;
+  final bool? autoApply;
+  final bool? autoApprovePermissions;
+  final bool forceNewSessions;
+}
+
+/// Port for runs: start (NDJSON), apply, cancel, lookup.
+abstract class RunRepository {
+  Future<Result<List<RunEntity>>> listRuns({String? conversationId});
+
+  Future<Result<RunEntity>> getRun(String runId);
+
+  /// Opens POST /api/runs and yields parsed timeline events until the stream ends.
+  Stream<TimelineEventEntity> startRun(StartRunParams params);
+
+  Future<Result<RunEntity>> applyRun(String runId);
+
+  Future<Result<RunEntity>> cancelRun(String runId);
+
+  Future<Result<void>> retryRun(String runId);
+
+  Future<Result<void>> moreCycles(String runId, {required int extraRounds});
+}

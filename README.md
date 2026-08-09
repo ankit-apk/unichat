@@ -86,6 +86,22 @@ npx tsx src/cli.ts serve --port 8787
 
 After build: `node dist/cli.js serve --port 8787` (or `npm start` with args).
 
+### Desktop (Flutter — macOS / Windows / Linux)
+
+Native client over the same API (isolation/ACP stay on the server):
+
+```bash
+# Terminal 1 — control plane
+npx tsx src/cli.ts serve --port 8787
+
+# Terminal 2 — Flutter shell
+cd apps/unichat_desktop
+flutter pub get
+flutter run -d macos    # or: windows | linux
+```
+
+Clean architecture: `apps/unichat_desktop/ARCHITECTURE.md`.
+
 ### Reliability (offline, no models)
 
 ```bash

@@ -1,0 +1,275 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../domain/entities/conversation.dart';
+import '../../../domain/entities/safety_state.dart';
+import '../../../domain/entities/timeline_event.dart';
+import '../../../domain/entities/workflow.dart';
+import '../../../domain/repositories/run_repository.dart';
+import '../../../domain/usecases/get_timeline.dart';
+import '../../../domain/usecases/recipe_cast_line.dart';
+import '../../../domain/usecases/start_run.dart';
+import '../run/run_cubit.dart';
+import '../settings/settings_cubit.dart';
+
+class ChatState extends Equatable {
+  const ChatState({
+    this.conversationId,
+    this.folder = '',
+    this.messages = const [],
+    this.composerText = '',
+    this.mode = ConversationMode.auto,
+    this.workflowId,
+    this.loading = false,
+    this.sending = false,
+    this.error,
+  });
+
+  final String? conversationId;
+  final String folder;
+  final List<TimelineEventEntity> messages;
+  final String composerText;
+  final ConversationMode mode;
+  final String? workflowId;
+  final bool loading;
+  final bool sending;
+  final String? error;
+
+  ChatState copyWith({
+    String? conversationId,
+    String? folder,
+    List<TimelineEventEntity>? messages,
+    String? composerText,
+    ConversationMode? mode,
+    String? workflowId,
+    bool? loading,
+    bool? sending,
+    String? error,
+    bool clearConversation = false,
+    bool clearWorkflow = false,
+    bool clearError = false,
+  }) {
+    return ChatState(
+      conversationId:
+          clearConversation ? null : (conversationId ?? this.conversationId),
+      folder: folder ?? this.folder,
+      messages: messages ?? this.messages,
+      composerText: composerText ?? this.composerText,
+      mode: mode ?? this.mode,
+      workflowId: clearWorkflow ? null : (workflowId ?? this.workflowId),
+      loading: loading ?? this.loading,
+      sending: sending ?? this.sending,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+        conversationId,
+        folder,
+        messages,
+        composerText,
+        mode,
+        workflowId,
+        loading,
+        sending,
+        error,
+      ];
+}
+
+class ChatCubit extends Cubit<ChatState> {
+  ChatCubit(
+    this._getTimeline,
+    this._startRun,
+    this._runCubit,
+    this._settingsCubit,
+  ) : super(const ChatState());
+
+  final GetTimeline _getTimeline;
+  final StartRun _startRun;
+  final RunCubit _runCubit;
+  final SettingsCubit _settingsCubit;
+
+  StreamSubscription? _runSub;
+
+  SafetyState safetyLabel(RunUiState runState) {
+    if (runState.runId != null) return runState.safety;
+    return switch (state.mode.canonical) {
+      ConversationMode.ask ||
+      ConversationMode.plan ||
+      ConversationMode.tickets =>
+        SafetyState.readOnly,
+      _ => SafetyState.ready,
+    };
+  }
+
+  WorkflowEntity? get selectedWorkflow {
+    final id = state.workflowId;
+    if (id == null) return null;
+    for (final w in _settingsCubit.state.workflows) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
+
+  List<String> get castStripLabels {
+    final wf = selectedWorkflow;
+    if (wf == null) return const [];
+    final line = recipeCastLine(wf, _settingsCubit.state.personas);
+    if (line.isEmpty) return const [];
+    return line.split(' → ').map((s) => s.trim()).toList();
+  }
+
+  Future<void> openConversation(ConversationEntity? conversation) async {
+    await _runSub?.cancel();
+    _runSub = null;
+    if (conversation == null) {
+      emit(const ChatState());
+      _runCubit.reset();
+      return;
+    }
+    emit(
+      state.copyWith(
+        conversationId: conversation.id,
+        folder: conversation.folder,
+        mode: conversation.mode.canonical,
+        messages: const [],
+        loading: true,
+        clearError: true,
+        clearWorkflow: true,
+      ),
+    );
+    final result = await _getTimeline(conversation.id);
+    result.fold(
+      (f) => emit(state.copyWith(loading: false, error: f.message)),
+      (events) {
+        final visible = events.where((e) => e.chatVisible).toList();
+        emit(
+          state.copyWith(
+            messages: visible,
+            loading: false,
+            clearError: true,
+          ),
+        );
+      },
+    );
+  }
+
+  void setComposerText(String text) =>
+      emit(state.copyWith(composerText: text));
+
+  void setMode(ConversationMode mode) {
+    final canonical = mode.canonical;
+    emit(
+      state.copyWith(
+        mode: canonical,
+        clearWorkflow: canonical != ConversationMode.workflow,
+      ),
+    );
+  }
+
+  void setWorkflowId(String? id) {
+    if (id == null) {
+      emit(state.copyWith(clearWorkflow: true, mode: ConversationMode.auto));
+    } else {
+      emit(state.copyWith(workflowId: id, mode: ConversationMode.workflow));
+    }
+  }
+
+  void setFolder(String folder) => emit(state.copyWith(folder: folder));
+
+  Future<void> send() async {
+    final text = state.composerText.trim();
+    if (text.isEmpty || state.sending) return;
+
+    final folder = state.folder.isNotEmpty
+        ? state.folder
+        : _settingsCubit.state.settings.defaultFolder;
+    if (folder.isEmpty) {
+      emit(
+        state.copyWith(
+          error: 'Set a project folder in Settings or New chat.',
+        ),
+      );
+      return;
+    }
+
+    final userMsg = TimelineEventEntity(
+      id: 'local-${DateTime.now().millisecondsSinceEpoch}',
+      conversationId: state.conversationId ?? '',
+      kind: 'user_message',
+      actor: TimelineActor.user,
+      summary: text,
+      createdAt: DateTime.now(),
+    );
+
+    emit(
+      state.copyWith(
+        messages: [...state.messages, userMsg],
+        composerText: '',
+        sending: true,
+        folder: folder,
+        clearError: true,
+      ),
+    );
+
+    _runCubit.reset();
+    await _runSub?.cancel();
+
+    final stream = _startRun(
+      StartRunParams(
+        folder: folder,
+        prompt: text,
+        conversationId: state.conversationId,
+        mode: state.mode,
+        workflowId: state.mode == ConversationMode.workflow
+            ? state.workflowId
+            : null,
+      ),
+    );
+
+    _runSub = stream.listen(
+      (event) {
+        if (event.runId != null && _runCubit.state.runId == null) {
+          _runCubit.bindRun(
+            runId: event.runId!,
+            conversationId:
+                event.conversationId.isNotEmpty
+                    ? event.conversationId
+                    : state.conversationId,
+          );
+        }
+        _runCubit.ingestEvent(event);
+
+        if (event.chatVisible &&
+            event.kind != 'user_message' &&
+            (event.actor == TimelineActor.system ||
+                event.actor == TimelineActor.orchestrator ||
+                event.kind == 'error' ||
+                event.kind == 'slash')) {
+          emit(state.copyWith(messages: [...state.messages, event]));
+        }
+
+        if (event.conversationId.isNotEmpty &&
+            state.conversationId == null) {
+          emit(state.copyWith(conversationId: event.conversationId));
+        }
+      },
+      onError: (Object e) {
+        emit(state.copyWith(sending: false, error: e.toString()));
+      },
+      onDone: () {
+        emit(state.copyWith(sending: false));
+      },
+      cancelOnError: false,
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    await _runSub?.cancel();
+    return super.close();
+  }
+}
