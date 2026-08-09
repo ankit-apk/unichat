@@ -29,9 +29,9 @@ class _ConversationTileState extends State<ConversationTile> {
   Widget build(BuildContext context) {
     final c = widget.conversation;
     final bg = widget.selected
-        ? UniColors.panelActive
+        ? context.uni.panelActive
         : _hover
-            ? UniColors.panelHover
+            ? context.uni.panelHover
             : Colors.transparent;
 
     return MouseRegion(
@@ -39,10 +39,10 @@ class _ConversationTileState extends State<ConversationTile> {
       onExit: (_) => setState(() => _hover = false),
       child: Material(
         color: bg,
-        borderRadius: BorderRadius.circular(UniColors.radius),
+        borderRadius: BorderRadius.circular(UniPalette.radius),
         child: InkWell(
           onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(UniColors.radius),
+          borderRadius: BorderRadius.circular(UniPalette.radius),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             child: Column(
@@ -56,7 +56,7 @@ class _ConversationTileState extends State<ConversationTile> {
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                     height: 1.3,
-                    color: UniColors.text,
+                    color: context.uni.text,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -66,7 +66,7 @@ class _ConversationTileState extends State<ConversationTile> {
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.outfit(
                     fontSize: 11,
-                    color: UniColors.muted,
+                    color: context.uni.muted,
                   ),
                 ),
               ],

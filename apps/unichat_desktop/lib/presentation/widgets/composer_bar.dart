@@ -104,9 +104,9 @@ class _ComposerBarState extends State<ComposerBar> {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: UniColors.composerBg,
+              color: context.uni.composerBg,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: UniColors.border),
+              border: Border.all(color: context.uni.border),
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
@@ -123,7 +123,7 @@ class _ComposerBarState extends State<ComposerBar> {
                       onChanged: widget.onTextChanged,
                       style: GoogleFonts.outfit(
                         fontSize: 14,
-                        color: UniColors.text,
+                        color: context.uni.text,
                         height: 1.4,
                       ),
                       decoration: InputDecoration(
@@ -135,7 +135,7 @@ class _ComposerBarState extends State<ComposerBar> {
                         contentPadding: EdgeInsets.zero,
                         hintStyle: GoogleFonts.outfit(
                           fontSize: 14,
-                          color: UniColors.muted,
+                          color: context.uni.muted,
                         ),
                       ),
                     ),
@@ -221,20 +221,20 @@ class _PillDropdown<T> extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: UniColors.panelSoft,
-        borderRadius: BorderRadius.circular(UniColors.radiusPill),
-        border: Border.all(color: UniColors.border),
+        color: context.uni.panelSoft,
+        borderRadius: BorderRadius.circular(UniPalette.radiusPill),
+        border: Border.all(color: context.uni.border),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<T>(
           value: value,
           isDense: true,
-          icon: const Icon(Icons.expand_more, size: 16, color: UniColors.muted),
-          dropdownColor: UniColors.panel,
+          icon: Icon(Icons.expand_more, size: 16, color: context.uni.muted),
+          dropdownColor: context.uni.panel,
           style: GoogleFonts.outfit(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: UniColors.textSoft,
+            color: context.uni.textSoft,
           ),
           items: items
               .map(
@@ -265,7 +265,7 @@ class _SendButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: enabled ? UniColors.accent : UniColors.panelActive,
+      color: enabled ? context.uni.accent : context.uni.panelActive,
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -275,18 +275,18 @@ class _SendButton extends StatelessWidget {
           height: 36,
           child: Center(
             child: sending
-                ? const SizedBox(
+                ? SizedBox(
                     width: 14,
                     height: 14,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: UniColors.text,
+                      color: context.uni.text,
                     ),
                   )
                 : Icon(
                     Icons.arrow_upward_rounded,
                     size: 18,
-                    color: enabled ? UniColors.text : UniColors.muted,
+                    color: enabled ? context.uni.text : context.uni.muted,
                   ),
           ),
         ),

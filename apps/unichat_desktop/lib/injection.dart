@@ -26,6 +26,7 @@ import 'presentation/bloc/connection/connection_cubit.dart';
 import 'presentation/bloc/conversations/conversations_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/bloc/settings/settings_cubit.dart';
+import 'presentation/bloc/theme/theme_cubit.dart';
 
 /// Global service locator (alias: [getIt]).
 final GetIt sl = GetIt.instance;
@@ -87,6 +88,7 @@ Future<void> configureDependencies({
   sl.registerLazySingleton(() => CancelRun(sl()));
 
   // Cubits (app-scoped)
+  sl.registerLazySingleton(ThemeCubit.new);
   sl.registerLazySingleton(
     () => ConnectionCubit(
       sl<ConnectServer>(),

@@ -13,13 +13,13 @@ class SafetyBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (state) {
-      SafetyState.ready => UniColors.mutedStrong,
-      SafetyState.readOnly => UniColors.teal,
-      SafetyState.workingInIsolation => UniColors.accent,
-      SafetyState.readyToApply => UniColors.warning,
-      SafetyState.applied => UniColors.success,
-      SafetyState.needsAttention => UniColors.danger,
-      SafetyState.paused => UniColors.warning,
+      SafetyState.ready => context.uni.mutedStrong,
+      SafetyState.readOnly => context.uni.teal,
+      SafetyState.workingInIsolation => context.uni.accent,
+      SafetyState.readyToApply => context.uni.warning,
+      SafetyState.applied => context.uni.success,
+      SafetyState.needsAttention => context.uni.danger,
+      SafetyState.paused => context.uni.warning,
     };
 
     return Text(

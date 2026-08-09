@@ -9,6 +9,7 @@ import 'presentation/bloc/connection/connection_cubit.dart';
 import 'presentation/bloc/conversations/conversations_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/bloc/settings/settings_cubit.dart';
+import 'presentation/bloc/theme/theme_cubit.dart';
 import 'presentation/router/app_router.dart';
 
 class UniChatApp extends StatefulWidget {
@@ -25,12 +26,12 @@ class _UniChatAppState extends State<UniChatApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    getIt<ThemeCubit>().load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    // Best-effort; async stop also hooked from signals / willPop.
     unawaitedStop();
     super.dispose();
   }
@@ -41,7 +42,6 @@ class _UniChatAppState extends State<UniChatApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // On desktop, detached is the main "app is quitting" signal.
     if (state == AppLifecycleState.detached) {
       unawaitedStop();
     }
@@ -51,18 +51,24 @@ class _UniChatAppState extends State<UniChatApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiBlocProvider(
       providers: [
+        BlocProvider.value(value: getIt<ThemeCubit>()),
         BlocProvider.value(value: getIt<ConnectionCubit>()),
         BlocProvider.value(value: getIt<ConversationsCubit>()),
         BlocProvider.value(value: getIt<SettingsCubit>()),
         BlocProvider.value(value: getIt<RunCubit>()),
         BlocProvider.value(value: getIt<ChatCubit>()),
       ],
-      child: MaterialApp.router(
-        title: 'UniChat',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.dark,
-        themeMode: ThemeMode.dark,
-        routerConfig: appRouter,
+      child: BlocBuilder<ThemeCubit, ThemeState>(
+        builder: (context, themeState) {
+          return MaterialApp.router(
+            title: 'UniChat',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light,
+            darkTheme: AppTheme.dark,
+            themeMode: themeState.mode,
+            routerConfig: appRouter,
+          );
+        },
       ),
     );
   }

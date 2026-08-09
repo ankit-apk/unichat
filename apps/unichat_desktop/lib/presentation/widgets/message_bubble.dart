@@ -44,7 +44,7 @@ class MessageBubble extends StatelessWidget {
                     style: GoogleFonts.outfit(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
-                      color: UniColors.muted,
+                      color: context.uni.muted,
                       letterSpacing: 0.02,
                     ),
                   ),
@@ -52,10 +52,10 @@ class MessageBubble extends StatelessWidget {
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: isUser
-                          ? UniColors.userMsgBg
-                          : UniColors.systemBg,
-                      borderRadius: BorderRadius.circular(UniColors.radiusLg),
-                      border: Border.all(color: UniColors.border),
+                          ? context.uni.userMsgBg
+                          : context.uni.systemBg,
+                      borderRadius: BorderRadius.circular(UniPalette.radiusLg),
+                      border: Border.all(color: context.uni.border),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -67,7 +67,7 @@ class MessageBubble extends StatelessWidget {
                         style: GoogleFonts.outfit(
                           fontSize: 14,
                           height: 1.45,
-                          color: UniColors.textSoft,
+                          color: context.uni.textSoft,
                         ),
                       ),
                     ),

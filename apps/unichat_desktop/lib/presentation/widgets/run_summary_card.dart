@@ -51,9 +51,9 @@ class RunSummaryCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: UniColors.panel,
-          borderRadius: BorderRadius.circular(UniColors.radiusLg),
-          border: Border.all(color: UniColors.border),
+          color: context.uni.panel,
+          borderRadius: BorderRadius.circular(UniPalette.radiusLg),
+          border: Border.all(color: context.uni.border),
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -62,7 +62,7 @@ class RunSummaryCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  _icon(isError: isError, isWarning: isWarning),
+                  _icon(context, isError: isError, isWarning: isWarning),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -73,7 +73,7 @@ class RunSummaryCard extends StatelessWidget {
                           style: GoogleFonts.outfit(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
-                            color: UniColors.text,
+                            color: context.uni.text,
                           ),
                         ),
                         if (subtitle != null) ...[
@@ -82,7 +82,7 @@ class RunSummaryCard extends StatelessWidget {
                             subtitle,
                             style: GoogleFonts.outfit(
                               fontSize: 12,
-                              color: UniColors.mutedStrong,
+                              color: context.uni.mutedStrong,
                             ),
                           ),
                         ],
@@ -95,9 +95,9 @@ class RunSummaryCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 DecoratedBox(
                   decoration: BoxDecoration(
-                    color: UniColors.panelSoft,
+                    color: context.uni.panelSoft,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: UniColors.border),
+                    border: Border.all(color: context.uni.border),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -111,7 +111,7 @@ class RunSummaryCard extends StatelessWidget {
                             padding: const EdgeInsets.symmetric(vertical: 3),
                             child: Row(
                               children: [
-                                _castDot(row.state),
+                                _castDot(context, row.state),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
@@ -122,8 +122,8 @@ class RunSummaryCard extends StatelessWidget {
                                           ? FontWeight.w600
                                           : FontWeight.w400,
                                       color: row.state == CastRowState.pending
-                                          ? UniColors.muted
-                                          : UniColors.textSoft,
+                                          ? context.uni.muted
+                                          : context.uni.textSoft,
                                     ),
                                   ),
                                 ),
@@ -152,7 +152,7 @@ class RunSummaryCard extends StatelessWidget {
                         onPressed: onCancel,
                         child: Text(
                           'Stop',
-                          style: GoogleFonts.outfit(color: UniColors.danger),
+                          style: GoogleFonts.outfit(color: context.uni.danger),
                         ),
                       ),
                   ],
@@ -165,12 +165,16 @@ class RunSummaryCard extends StatelessWidget {
     );
   }
 
-  Widget _icon({required bool isError, required bool isWarning}) {
+  Widget _icon(
+    BuildContext context, {
+    required bool isError,
+    required bool isWarning,
+  }) {
     final color = isError
-        ? UniColors.danger
+        ? context.uni.danger
         : isWarning
-            ? UniColors.warning
-            : UniColors.success;
+            ? context.uni.warning
+            : context.uni.success;
     return Container(
       width: 28,
       height: 28,
@@ -190,10 +194,10 @@ class RunSummaryCard extends StatelessWidget {
     );
   }
 
-  Widget _castDot(CastRowState state) {
-    Color c = UniColors.border;
-    if (state == CastRowState.done) c = UniColors.teal;
-    if (state == CastRowState.active) c = UniColors.accent;
+  Widget _castDot(BuildContext context, CastRowState state) {
+    Color c = context.uni.border;
+    if (state == CastRowState.done) c = context.uni.teal;
+    if (state == CastRowState.active) c = context.uni.accent;
     return Container(
       width: 8,
       height: 8,
@@ -204,7 +208,7 @@ class RunSummaryCard extends StatelessWidget {
         boxShadow: state == CastRowState.active
             ? [
                 BoxShadow(
-                  color: UniColors.accent.withValues(alpha: 0.35),
+                  color: context.uni.accent.withValues(alpha: 0.35),
                   blurRadius: 6,
                 ),
               ]

@@ -11,6 +11,7 @@ import '../bloc/connection/connection_cubit.dart';
 import '../bloc/conversations/conversations_cubit.dart';
 import '../bloc/run/run_cubit.dart';
 import '../bloc/settings/settings_cubit.dart';
+import '../bloc/theme/theme_cubit.dart';
 import '../widgets/composer_bar.dart';
 import '../widgets/conversation_tile.dart';
 import '../widgets/message_bubble.dart';
@@ -60,7 +61,7 @@ class _HomePageState extends State<HomePage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: UniColors.panel,
+        backgroundColor: context.uni.panel,
         title: Text('New chat', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
         content: SizedBox(
           width: 420,
@@ -119,7 +120,7 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: UniColors.bg,
+      backgroundColor: context.uni.bg,
       body: Row(
         children: [
           _LeftRail(
@@ -171,11 +172,11 @@ class _LeftRail extends StatelessWidget {
         : folder.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty).last;
 
     return SizedBox(
-      width: UniColors.leftW,
+      width: UniPalette.leftW,
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: UniColors.panelSoft,
-          border: Border(right: BorderSide(color: UniColors.border)),
+        decoration: BoxDecoration(
+          color: context.uni.panelSoft,
+          border: Border(right: BorderSide(color: context.uni.border)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -190,7 +191,7 @@ class _LeftRail extends StatelessWidget {
                     height: 28,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: UniColors.accent,
+                      color: context.uni.accent,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
@@ -198,7 +199,7 @@ class _LeftRail extends StatelessWidget {
                       style: GoogleFonts.outfit(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
-                        color: UniColors.text,
+                        color: context.uni.text,
                       ),
                     ),
                   ),
@@ -209,10 +210,29 @@ class _LeftRail extends StatelessWidget {
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.06,
-                      color: UniColors.text,
+                      color: context.uni.text,
                     ),
                   ),
                   const Spacer(),
+                  BlocBuilder<ThemeCubit, ThemeState>(
+                    builder: (context, themeState) {
+                      final isLight = themeState.mode == ThemeMode.light ||
+                          (themeState.mode == ThemeMode.system &&
+                              MediaQuery.platformBrightnessOf(context) ==
+                                  Brightness.light);
+                      return IconButton(
+                        tooltip: isLight ? 'Switch to dark' : 'Switch to light',
+                        onPressed: () => context.read<ThemeCubit>().toggle(),
+                        icon: Icon(
+                          isLight
+                              ? Icons.dark_mode_outlined
+                              : Icons.light_mode_outlined,
+                          size: 18,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
                   IconButton(
                     tooltip: 'Settings',
                     onPressed: onSettings,
@@ -227,11 +247,11 @@ class _LeftRail extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Material(
-                color: UniColors.panel,
-                borderRadius: BorderRadius.circular(UniColors.radius),
+                color: context.uni.panel,
+                borderRadius: BorderRadius.circular(UniPalette.radius),
                 child: InkWell(
                   onTap: onToggleProject,
-                  borderRadius: BorderRadius.circular(UniColors.radius),
+                  borderRadius: BorderRadius.circular(UniPalette.radius),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -244,7 +264,7 @@ class _LeftRail extends StatelessWidget {
                           height: 28,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: UniColors.accent.withValues(alpha: 0.25),
+                            color: context.uni.accent.withValues(alpha: 0.25),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
@@ -254,7 +274,7 @@ class _LeftRail extends StatelessWidget {
                             style: GoogleFonts.outfit(
                               fontWeight: FontWeight.w700,
                               fontSize: 13,
-                              color: UniColors.accent,
+                              color: context.uni.accent,
                             ),
                           ),
                         ),
@@ -270,7 +290,7 @@ class _LeftRail extends StatelessWidget {
                                 style: GoogleFonts.outfit(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
-                                  color: UniColors.text,
+                                  color: context.uni.text,
                                 ),
                               ),
                               Text(
@@ -279,7 +299,7 @@ class _LeftRail extends StatelessWidget {
                                     : 'Protected · click to change',
                                 style: GoogleFonts.outfit(
                                   fontSize: 11,
-                                  color: UniColors.muted,
+                                  color: context.uni.muted,
                                 ),
                               ),
                             ],
@@ -290,7 +310,7 @@ class _LeftRail extends StatelessWidget {
                               ? Icons.expand_less
                               : Icons.expand_more,
                           size: 16,
-                          color: UniColors.muted,
+                          color: context.uni.muted,
                         ),
                       ],
                     ),
@@ -305,7 +325,7 @@ class _LeftRail extends StatelessWidget {
                   folder.isEmpty ? 'Set default folder in Settings → General' : folder,
                   style: GoogleFonts.outfit(
                     fontSize: 11,
-                    color: UniColors.muted,
+                    color: context.uni.muted,
                   ),
                 ),
               ),
@@ -316,10 +336,10 @@ class _LeftRail extends StatelessWidget {
               child: BlocBuilder<ConnectionCubit, ServerConnectionState>(
                 builder: (context, conn) {
                   final color = conn.connected
-                      ? UniColors.success
+                      ? context.uni.success
                       : conn.connecting || conn.startingServer
-                          ? UniColors.accent
-                          : UniColors.danger;
+                          ? context.uni.accent
+                          : context.uni.danger;
                   final label = conn.connected
                       ? (conn.serverManaged
                           ? 'Local server · ready'
@@ -340,7 +360,7 @@ class _LeftRail extends StatelessWidget {
                             label,
                             style: GoogleFonts.outfit(
                               fontSize: 11,
-                              color: UniColors.mutedStrong,
+                              color: context.uni.mutedStrong,
                             ),
                           ),
                         ),
@@ -362,7 +382,7 @@ class _LeftRail extends StatelessWidget {
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.08,
-                      color: UniColors.muted,
+                      color: context.uni.muted,
                     ),
                   ),
                   const Spacer(),
@@ -382,7 +402,7 @@ class _LeftRail extends StatelessWidget {
               child: TextField(
                 controller: search,
                 onChanged: onQuery,
-                style: GoogleFonts.outfit(fontSize: 13, color: UniColors.text),
+                style: GoogleFonts.outfit(fontSize: 13, color: context.uni.text),
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: 'Search chats',
@@ -392,7 +412,7 @@ class _LeftRail extends StatelessWidget {
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                   filled: true,
-                  fillColor: UniColors.inputBg,
+                  fillColor: context.uni.inputBg,
                 ),
               ),
             ),
@@ -419,7 +439,7 @@ class _LeftRail extends StatelessWidget {
                         'No conversations yet',
                         style: GoogleFonts.outfit(
                           fontSize: 12,
-                          color: UniColors.muted,
+                          color: context.uni.muted,
                         ),
                         textAlign: TextAlign.center,
                       ),
@@ -474,15 +494,15 @@ class _CenterStage extends StatelessWidget {
             .last;
 
     return ColoredBox(
-      color: UniColors.bg,
+      color: context.uni.bg,
       child: Column(
         children: [
           // Header breadcrumb
           Container(
             height: 48,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: UniColors.border)),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: context.uni.border)),
             ),
             child: Row(
               children: [
@@ -491,15 +511,15 @@ class _CenterStage extends StatelessWidget {
                     TextSpan(
                       style: GoogleFonts.outfit(
                         fontSize: 14,
-                        color: UniColors.mutedStrong,
+                        color: context.uni.mutedStrong,
                       ),
                       children: [
                         TextSpan(text: project),
                         const TextSpan(text: '  /  '),
                         TextSpan(
                           text: selected?.title ?? 'New conversation',
-                          style: const TextStyle(
-                            color: UniColors.text,
+                          style: TextStyle(
+                            color: context.uni.text,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -624,11 +644,11 @@ class _RightRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: UniColors.rightW,
+      width: UniPalette.rightW,
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: UniColors.panelSoft,
-          border: Border(left: BorderSide(color: UniColors.border)),
+        decoration: BoxDecoration(
+          color: context.uni.panelSoft,
+          border: Border(left: BorderSide(color: context.uni.border)),
         ),
         child: BlocBuilder<RunCubit, RunUiState>(
           builder: (context, runState) {
@@ -643,7 +663,7 @@ class _RightRail extends StatelessWidget {
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.08,
-                      color: UniColors.muted,
+                      color: context.uni.muted,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -653,7 +673,7 @@ class _RightRail extends StatelessWidget {
                         : '${runState.changeCount} file(s) in patch bundle',
                     style: GoogleFonts.outfit(
                       fontSize: 13,
-                      color: UniColors.textSoft,
+                      color: context.uni.textSoft,
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -663,7 +683,7 @@ class _RightRail extends StatelessWidget {
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.08,
-                      color: UniColors.muted,
+                      color: context.uni.muted,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -671,7 +691,7 @@ class _RightRail extends StatelessWidget {
                     runState.stageLabel ?? 'Ready',
                     style: GoogleFonts.outfit(
                       fontSize: 13,
-                      color: UniColors.textSoft,
+                      color: context.uni.textSoft,
                     ),
                   ),
                 ],
@@ -716,9 +736,9 @@ class _EmptyState extends StatelessWidget {
                 height: 48,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: UniColors.panel,
+                  color: context.uni.panel,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: UniColors.border),
+                  border: Border.all(color: context.uni.border),
                 ),
                 child: const Text('✦', style: TextStyle(fontSize: 22)),
               ),
@@ -728,7 +748,7 @@ class _EmptyState extends StatelessWidget {
                 style: GoogleFonts.outfit(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
-                  color: UniColors.text,
+                  color: context.uni.text,
                 ),
               ),
               const SizedBox(height: 10),
@@ -738,7 +758,7 @@ class _EmptyState extends StatelessWidget {
                 style: GoogleFonts.outfit(
                   fontSize: 14,
                   height: 1.45,
-                  color: UniColors.mutedStrong,
+                  color: context.uni.mutedStrong,
                 ),
               ),
               const SizedBox(height: 22),
@@ -783,24 +803,24 @@ class _SuggestionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: UniColors.panel,
-      borderRadius: BorderRadius.circular(UniColors.radiusLg),
+      color: context.uni.panel,
+      borderRadius: BorderRadius.circular(UniPalette.radiusLg),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(UniColors.radiusLg),
+        borderRadius: BorderRadius.circular(UniPalette.radiusLg),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           constraints: const BoxConstraints(minWidth: 140),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(UniColors.radiusLg),
-            border: Border.all(color: UniColors.border),
+            borderRadius: BorderRadius.circular(UniPalette.radiusLg),
+            border: Border.all(color: context.uni.border),
           ),
           child: Text(
             label,
             style: GoogleFonts.outfit(
               fontSize: 13,
               fontWeight: FontWeight.w500,
-              color: UniColors.textSoft,
+              color: context.uni.textSoft,
             ),
           ),
         ),

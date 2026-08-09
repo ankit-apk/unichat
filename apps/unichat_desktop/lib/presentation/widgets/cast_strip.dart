@@ -19,7 +19,7 @@ class CastStrip extends StatelessWidget {
         style: GoogleFonts.outfit(
           fontSize: 12,
           height: 1.35,
-          color: UniColors.mutedStrong,
+          color: context.uni.mutedStrong,
         ),
       ),
     );
