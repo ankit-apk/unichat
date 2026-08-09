@@ -22,6 +22,7 @@ export 'entities/workflow.dart';
 export 'repositories/auth_repository.dart';
 export 'repositories/conversation_repository.dart';
 export 'repositories/git_repository.dart';
+export 'repositories/project_repository.dart';
 export 'repositories/run_repository.dart';
 export 'repositories/settings_repository.dart';
 
@@ -33,6 +34,7 @@ export 'usecases/create_conversation.dart';
 export 'usecases/get_settings.dart';
 export 'usecases/get_timeline.dart';
 export 'usecases/list_conversations.dart';
+export 'usecases/pick_project_folder.dart';
 export 'usecases/recipe_cast_line.dart';
 export 'usecases/save_settings.dart';
 export 'usecases/start_run.dart';

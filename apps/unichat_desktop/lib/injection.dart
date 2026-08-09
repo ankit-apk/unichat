@@ -3,13 +3,16 @@ import 'package:get_it/get_it.dart';
 import 'core/network/connection_config.dart';
 import 'core/network/dio_client.dart';
 import 'core/process/unichat_server_process.dart';
+import 'data/datasources/secure_token_store.dart';
 import 'data/datasources/unichat_remote_datasource.dart';
 import 'data/repositories/auth_repository_impl.dart';
 import 'data/repositories/conversation_repository_impl.dart';
+import 'data/repositories/project_repository_impl.dart';
 import 'data/repositories/run_repository_impl.dart';
 import 'data/repositories/settings_repository_impl.dart';
 import 'domain/repositories/auth_repository.dart';
 import 'domain/repositories/conversation_repository.dart';
+import 'domain/repositories/project_repository.dart';
 import 'domain/repositories/run_repository.dart';
 import 'domain/repositories/settings_repository.dart';
 import 'domain/usecases/apply_run.dart';
@@ -19,6 +22,7 @@ import 'domain/usecases/create_conversation.dart';
 import 'domain/usecases/get_settings.dart';
 import 'domain/usecases/get_timeline.dart';
 import 'domain/usecases/list_conversations.dart';
+import 'domain/usecases/pick_project_folder.dart';
 import 'domain/usecases/save_settings.dart';
 import 'domain/usecases/start_run.dart';
 import 'presentation/bloc/chat/chat_cubit.dart';
@@ -37,11 +41,19 @@ Future<void> configureDependencies({
   ConnectionConfig? config,
   UnichatServerProcess? serverProcess,
 }) async {
-  final connection = config ?? const ConnectionConfig();
-
   if (sl.isRegistered<DioClient>()) {
     await sl.reset();
   }
+
+  final tokenStore = SecureTokenStore();
+  sl.registerSingleton<SecureTokenStore>(tokenStore);
+
+  // Load API token from secure storage before building Dio / cubits.
+  final savedToken = (await tokenStore.getToken())?.trim() ?? '';
+  final base = config ?? const ConnectionConfig();
+  final connection = base.apiToken.isNotEmpty
+      ? base
+      : base.copyWith(apiToken: savedToken);
 
   if (serverProcess != null) {
     sl.registerSingleton<UnichatServerProcess>(serverProcess);
@@ -61,6 +73,7 @@ Future<void> configureDependencies({
     () => AuthRepositoryImpl(
       sl<DioClient>(),
       sl<UnichatRemoteDatasource>(),
+      sl<SecureTokenStore>(),
     ),
   );
 
@@ -70,6 +83,10 @@ Future<void> configureDependencies({
 
   sl.registerLazySingleton<SettingsRepository>(
     () => SettingsRepositoryImpl(sl<UnichatRemoteDatasource>()),
+  );
+
+  sl.registerLazySingleton<ProjectRepository>(
+    ProjectRepositoryImpl.new,
   );
 
   sl.registerLazySingleton<RunRepository>(
@@ -83,6 +100,7 @@ Future<void> configureDependencies({
   sl.registerLazySingleton(() => GetTimeline(sl()));
   sl.registerLazySingleton(() => GetSettings(sl()));
   sl.registerLazySingleton(() => SaveSettings(sl()));
+  sl.registerLazySingleton(PickProjectFolder.new);
   sl.registerLazySingleton(() => StartRun(sl()));
   sl.registerLazySingleton(() => ApplyRun(sl()));
   sl.registerLazySingleton(() => CancelRun(sl()));
@@ -107,6 +125,9 @@ Future<void> configureDependencies({
       sl<GetSettings>(),
       sl<SaveSettings>(),
       sl<DioClient>(),
+      sl<SecureTokenStore>(),
+      sl<ProjectRepository>(),
+      sl<PickProjectFolder>(),
     ),
   );
   sl.registerLazySingleton(

@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/conversation.dart';
@@ -60,42 +64,107 @@ class _HomePageState extends State<HomePage> {
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: context.uni.panel,
-        title: Text('New chat', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: folderController,
-                decoration: const InputDecoration(
-                  labelText: 'Project folder',
-                  hintText: '/absolute/path/to/repo',
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: context.uni.panel,
+          title: Text(
+            'New chat',
+            style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
+          ),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: folderController,
+                        decoration: const InputDecoration(
+                          labelText: 'Project folder',
+                          hintText: '/absolute/path/to/repo',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final path = await context
+                              .read<SettingsCubit>()
+                              .pickFolderOnly();
+                          if (path != null) {
+                            folderController.text = path;
+                          }
+                        },
+                        child: const Text('Browse…'),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Title (optional)',
+                if (settings.recentProjects.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Recent',
+                      style: GoogleFonts.outfit(
+                        fontSize: 12,
+                        color: context.uni.muted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 120),
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final r in settings.recentProjects)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              p.basename(r),
+                              style: GoogleFonts.outfit(fontSize: 13),
+                            ),
+                            subtitle: Text(
+                              r,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.outfit(fontSize: 11),
+                            ),
+                            onTap: () => folderController.text = r,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Title (optional)',
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Create'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Create'),
+            ),
+          ],
+        );
+      },
     );
 
     if (ok != true || !mounted) return;
@@ -106,15 +175,27 @@ class _HomePageState extends State<HomePage> {
       );
       return;
     }
-    final conv = await context.read<ConversationsCubit>().create(
+    final settingsCubit = context.read<SettingsCubit>();
+    final conversationsCubit = context.read<ConversationsCubit>();
+    final chatCubit = context.read<ChatCubit>();
+    await settingsCubit.rememberFolder(folder);
+    final conv = await conversationsCubit.create(
           folder: folder,
           title: titleController.text.trim().isEmpty
               ? null
               : titleController.text.trim(),
         );
     if (conv != null && mounted) {
-      await context.read<ChatCubit>().openConversation(conv);
+      await chatCubit.openConversation(conv);
     }
+  }
+
+  Future<void> _onFolderDropped(String path) async {
+    await context.read<SettingsCubit>().applyProjectFolder(path);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Project folder: $path')),
+    );
   }
 
   @override
@@ -131,10 +212,17 @@ class _HomePageState extends State<HomePage> {
             onToggleProject: () => setState(() => _projectOpen = !_projectOpen),
             onNewChat: _newChat,
             onSettings: () => context.push('/settings'),
+            onFolderDropped: _onFolderDropped,
           ),
-          Expanded(child: _CenterStage(rightOpen: _rightOpen, onToggleRight: () {
-            setState(() => _rightOpen = !_rightOpen);
-          })),
+          Expanded(
+            child: _CenterStage(
+              rightOpen: _rightOpen,
+              onToggleRight: () {
+                setState(() => _rightOpen = !_rightOpen);
+              },
+              onFolderDropped: _onFolderDropped,
+            ),
+          ),
           if (_rightOpen) const _RightRail(),
         ],
       ),
@@ -153,6 +241,7 @@ class _LeftRail extends StatelessWidget {
     required this.onToggleProject,
     required this.onNewChat,
     required this.onSettings,
+    required this.onFolderDropped,
   });
 
   final TextEditingController search;
@@ -162,10 +251,12 @@ class _LeftRail extends StatelessWidget {
   final VoidCallback onToggleProject;
   final VoidCallback onNewChat;
   final VoidCallback onSettings;
+  final ValueChanged<String> onFolderDropped;
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<SettingsCubit>().state.settings;
+    final settingsState = context.watch<SettingsCubit>().state;
+    final settings = settingsState.settings;
     final folder = settings.defaultFolder;
     final projectName = folder.isEmpty
         ? 'Choose a project'
@@ -243,86 +334,30 @@ class _LeftRail extends StatelessWidget {
               ),
             ),
 
-            // Project switcher
+            // Project switcher (drop target + browse + recents)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Material(
-                color: context.uni.panel,
-                borderRadius: BorderRadius.circular(UniPalette.radius),
-                child: InkWell(
-                  onTap: onToggleProject,
-                  borderRadius: BorderRadius.circular(UniPalette.radius),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 28,
-                          height: 28,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: context.uni.accent.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            projectName.isNotEmpty
-                                ? projectName[0].toUpperCase()
-                                : 'S',
-                            style: GoogleFonts.outfit(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                              color: context.uni.accent,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                projectName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.outfit(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: context.uni.text,
-                                ),
-                              ),
-                              Text(
-                                folder.isEmpty
-                                    ? 'Click to set folder'
-                                    : 'Protected · click to change',
-                                style: GoogleFonts.outfit(
-                                  fontSize: 11,
-                                  color: context.uni.muted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(
-                          projectOpen
-                              ? Icons.expand_less
-                              : Icons.expand_more,
-                          size: 16,
-                          color: context.uni.muted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              child: _ProjectCard(
+                projectName: projectName,
+                folder: folder,
+                projectOpen: projectOpen,
+                recentProjects: settingsState.recentProjects,
+                onToggle: onToggleProject,
+                onBrowse: () =>
+                    context.read<SettingsCubit>().browseProjectFolder(),
+                onSelectRecent: (path) => context
+                    .read<SettingsCubit>()
+                    .applyProjectFolder(path),
+                onFolderDropped: onFolderDropped,
               ),
             ),
             if (projectOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
                 child: Text(
-                  folder.isEmpty ? 'Set default folder in Settings → General' : folder,
+                  folder.isEmpty
+                      ? 'Browse or drop a folder · Settings → General'
+                      : folder,
                   style: GoogleFonts.outfit(
                     fontSize: 11,
                     color: context.uni.muted,
@@ -471,16 +506,197 @@ class _LeftRail extends StatelessWidget {
   }
 }
 
+class _ProjectCard extends StatefulWidget {
+  const _ProjectCard({
+    required this.projectName,
+    required this.folder,
+    required this.projectOpen,
+    required this.recentProjects,
+    required this.onToggle,
+    required this.onBrowse,
+    required this.onSelectRecent,
+    required this.onFolderDropped,
+  });
+
+  final String projectName;
+  final String folder;
+  final bool projectOpen;
+  final List<String> recentProjects;
+  final VoidCallback onToggle;
+  final Future<String?> Function() onBrowse;
+  final ValueChanged<String> onSelectRecent;
+  final ValueChanged<String> onFolderDropped;
+
+  @override
+  State<_ProjectCard> createState() => _ProjectCardState();
+}
+
+class _ProjectCardState extends State<_ProjectCard> {
+  bool _dragging = false;
+
+  Future<void> _handleDrop(DropDoneDetails details) async {
+    final path = await firstDroppedDirectory(details);
+    if (path != null) widget.onFolderDropped(path);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (d) async {
+        setState(() => _dragging = false);
+        await _handleDrop(d);
+      },
+      child: Material(
+        color: _dragging
+            ? context.uni.accent.withValues(alpha: 0.12)
+            : context.uni.panel,
+        borderRadius: BorderRadius.circular(UniPalette.radius),
+        child: InkWell(
+          onTap: widget.onToggle,
+          borderRadius: BorderRadius.circular(UniPalette.radius),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(UniPalette.radius),
+              border: Border.all(
+                color: _dragging ? context.uni.accent : context.uni.border,
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: context.uni.accent.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        widget.projectName.isNotEmpty
+                            ? widget.projectName[0].toUpperCase()
+                            : 'S',
+                        style: GoogleFonts.outfit(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: context.uni.accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.projectName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.outfit(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: context.uni.text,
+                            ),
+                          ),
+                          Text(
+                            _dragging
+                                ? 'Drop folder to set project'
+                                : widget.folder.isEmpty
+                                    ? 'Browse, drop, or pick recent'
+                                    : 'Protected · click to change',
+                            style: GoogleFonts.outfit(
+                              fontSize: 11,
+                              color: context.uni.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Browse project folder',
+                      onPressed: () => widget.onBrowse(),
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Recent projects',
+                      icon: Icon(
+                        Icons.history,
+                        size: 16,
+                        color: context.uni.muted,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onSelected: (value) {
+                        if (value == '__browse__') {
+                          widget.onBrowse();
+                        } else {
+                          widget.onSelectRecent(value);
+                        }
+                      },
+                      itemBuilder: (context) {
+                        final items = <PopupMenuEntry<String>>[
+                          const PopupMenuItem(
+                            value: '__browse__',
+                            child: Text('Browse…'),
+                          ),
+                        ];
+                        if (widget.recentProjects.isNotEmpty) {
+                          items.add(const PopupMenuDivider());
+                          for (final r in widget.recentProjects) {
+                            items.add(
+                              PopupMenuItem(
+                                value: r,
+                                child: Text(
+                                  p.basename(r),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                        return items;
+                      },
+                    ),
+                    Icon(
+                      widget.projectOpen
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                      size: 16,
+                      color: context.uni.muted,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ─── Center stage ───────────────────────────────────────────────────────────
 
 class _CenterStage extends StatelessWidget {
   const _CenterStage({
     required this.rightOpen,
     required this.onToggleRight,
+    required this.onFolderDropped,
   });
 
   final bool rightOpen;
   final VoidCallback onToggleRight;
+  final ValueChanged<String> onFolderDropped;
 
   @override
   Widget build(BuildContext context) {
@@ -583,6 +799,7 @@ class _CenterStage extends StatelessWidget {
                           .read<ChatCubit>()
                           .setMode(ConversationMode.execute);
                     },
+                    onFolderDropped: onFolderDropped,
                   );
                 }
                 if (chat.loading && chat.messages.isEmpty) {
@@ -706,13 +923,14 @@ class _RightRail extends StatelessWidget {
 
 // ─── Empty state (web timeline-empty) ───────────────────────────────────────
 
-class _EmptyState extends StatelessWidget {
+class _EmptyState extends StatefulWidget {
   const _EmptyState({
     required this.workflows,
     required this.onPickRecipe,
     required this.onAsk,
     required this.onPlan,
     required this.onExecute,
+    required this.onFolderDropped,
   });
 
   final List<WorkflowEntity> workflows;
@@ -720,73 +938,107 @@ class _EmptyState extends StatelessWidget {
   final VoidCallback onAsk;
   final VoidCallback onPlan;
   final VoidCallback onExecute;
+  final ValueChanged<String> onFolderDropped;
+
+  @override
+  State<_EmptyState> createState() => _EmptyStateState();
+}
+
+class _EmptyStateState extends State<_EmptyState> {
+  bool _dragging = false;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: context.uni.panel,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: context.uni.border),
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (details) async {
+        setState(() => _dragging = false);
+        final path = await firstDroppedDirectory(details);
+        if (path != null) widget.onFolderDropped(path);
+      },
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: _dragging ? context.uni.accent : Colors.transparent,
+                  width: 2,
                 ),
-                child: const Text('✦', style: TextStyle(fontSize: 22)),
+                color: _dragging
+                    ? context.uni.accent.withValues(alpha: 0.06)
+                    : Colors.transparent,
               ),
-              const SizedBox(height: 18),
-              Text(
-                'Start a chat',
-                style: GoogleFonts.outfit(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: context.uni.text,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Auto routes for you. Or cast a team: Settings → Personas → Team recipes, then pick a recipe in the composer. Work stays isolated until Apply.',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.outfit(
-                  fontSize: 14,
-                  height: 1.45,
-                  color: context.uni.mutedStrong,
-                ),
-              ),
-              const SizedBox(height: 22),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _SuggestionChip(
-                    label: 'Explain codebase',
-                    onTap: onAsk,
-                  ),
-                  _SuggestionChip(
-                    label: 'Create a plan',
-                    onTap: onPlan,
-                  ),
-                  _SuggestionChip(
-                    label: 'Execute next ticket',
-                    onTap: onExecute,
-                  ),
-                  if (workflows.isNotEmpty)
-                    _SuggestionChip(
-                      label: 'Team recipe: ${workflows.first.name}',
-                      onTap: () => onPickRecipe(workflows.first.id),
+                  Container(
+                    width: 48,
+                    height: 48,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: context.uni.panel,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: context.uni.border),
                     ),
+                    child: const Text('✦', style: TextStyle(fontSize: 22)),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'Start a chat',
+                    style: GoogleFonts.outfit(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: context.uni.text,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _dragging
+                        ? 'Drop a project folder here'
+                        : 'Auto routes for you. Or cast a team: Settings → Personas → Team recipes, then pick a recipe in the composer. Work stays isolated until Apply.\n\nDrop a folder here or use the project card to set the workspace.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.outfit(
+                      fontSize: 14,
+                      height: 1.45,
+                      color: context.uni.mutedStrong,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      _SuggestionChip(
+                        label: 'Explain codebase',
+                        onTap: widget.onAsk,
+                      ),
+                      _SuggestionChip(
+                        label: 'Create a plan',
+                        onTap: widget.onPlan,
+                      ),
+                      _SuggestionChip(
+                        label: 'Execute next ticket',
+                        onTap: widget.onExecute,
+                      ),
+                      if (widget.workflows.isNotEmpty)
+                        _SuggestionChip(
+                          label: 'Team recipe: ${widget.workflows.first.name}',
+                          onTap: () =>
+                              widget.onPickRecipe(widget.workflows.first.id),
+                        ),
+                    ],
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -827,4 +1079,24 @@ class _SuggestionChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// First directory path from a desktop drop (absolute).
+Future<String?> firstDroppedDirectory(DropDoneDetails details) async {
+  for (final item in details.files) {
+    if (item is DropItemDirectory) {
+      final path = item.path.trim();
+      if (path.isNotEmpty) return path;
+    }
+  }
+  for (final item in details.files) {
+    final path = item.path.trim();
+    if (path.isEmpty) continue;
+    try {
+      if (await Directory(path).exists()) return path;
+    } catch (_) {
+      // ignore inaccessible paths
+    }
+  }
+  return null;
 }

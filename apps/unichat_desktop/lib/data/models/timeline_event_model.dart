@@ -68,8 +68,22 @@ class TimelineEventModel {
                 'runId',
               }.contains(k),
             ),
-      chatVisible: json['chatVisible'] != false,
+      chatVisible: _resolveChatVisible(json, kind),
     );
+  }
+
+  /// final_reply / draft_reply are always transcript-worthy even if a payload
+  /// omits chatVisible or sets it oddly.
+  static bool _resolveChatVisible(Map<String, dynamic> json, String kind) {
+    final k = kind.toLowerCase();
+    if (k == 'final_reply' ||
+        k == 'draft_reply' ||
+        k == 'user_prompt' ||
+        k == 'user_message') {
+      return true;
+    }
+    if (json['chatVisible'] == false) return false;
+    return json['chatVisible'] != false;
   }
 
   TimelineEventEntity toEntity() {

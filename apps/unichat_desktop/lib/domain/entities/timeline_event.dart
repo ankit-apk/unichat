@@ -20,6 +20,61 @@ extension TimelineActorX on TimelineActor {
   }
 }
 
+/// Kinds that belong in the chat transcript (mirrors web `CHAT_KINDS`).
+const chatTranscriptKinds = {
+  'user_prompt',
+  'user_message',
+  'final_reply',
+  'draft_reply',
+  'failed',
+  'apply_conflict',
+  'quarantined',
+  'session_reset',
+  'cancelled',
+  'canceled',
+  'synthesis',
+  'awaiting_approval',
+  'error',
+};
+
+/// Whether this event should appear in the chat list (not only the run card).
+bool isChatTranscriptEvent(TimelineEventEntity e) {
+  final kind = e.kind.toLowerCase();
+  if (chatTranscriptKinds.contains(kind)) return true;
+  // Explicit server flag still respected for optional kinds.
+  if (e.chatVisible &&
+      (kind == 'mode' ||
+          kind == 'plan_ready' ||
+          kind == 'ticket_progress' ||
+          kind == 'workflow_start')) {
+    return true;
+  }
+  // Never show process-only steps as chat bubbles.
+  if (kind.contains('workflow_step') ||
+      kind == 'mission_stage' ||
+      kind == 'gates' ||
+      kind == 'patch_bundle' ||
+      kind == 'review_done' ||
+      kind == 'testing' ||
+      kind == 'edit_done') {
+    return false;
+  }
+  return e.chatVisible &&
+      (e.actor == TimelineActor.user ||
+          kind == 'final_reply' ||
+          kind == 'draft_reply');
+}
+
+/// Prefer full agent text over truncated summary when present.
+String displayTextForEvent(TimelineEventEntity e) {
+  final p = e.payload;
+  if (p != null) {
+    final full = p['fullText'] ?? p['full_text'] ?? p['text'];
+    if (full is String && full.trim().isNotEmpty) return full;
+  }
+  return e.summary;
+}
+
 /// One row on the conversation / run timeline (server NDJSON or history).
 class TimelineEventEntity extends Equatable {
   const TimelineEventEntity({
@@ -47,6 +102,8 @@ class TimelineEventEntity extends Equatable {
 
   /// When false, UI should keep the event on the run card only (not chat).
   final bool chatVisible;
+
+  String get displayText => displayTextForEvent(this);
 
   TimelineEventEntity copyWith({
     String? id,

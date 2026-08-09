@@ -145,7 +145,8 @@ class ChatCubit extends Cubit<ChatState> {
     result.fold(
       (f) => emit(state.copyWith(loading: false, error: f.message)),
       (events) {
-        final visible = events.where((e) => e.chatVisible).toList();
+        final visible =
+            events.where(isChatTranscriptEvent).toList(growable: false);
         emit(
           state.copyWith(
             messages: visible,
@@ -199,7 +200,7 @@ class ChatCubit extends Cubit<ChatState> {
     final userMsg = TimelineEventEntity(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
       conversationId: state.conversationId ?? '',
-      kind: 'user_message',
+      kind: 'user_prompt',
       actor: TimelineActor.user,
       summary: text,
       createdAt: DateTime.now(),
@@ -235,21 +236,23 @@ class ChatCubit extends Cubit<ChatState> {
         if (event.runId != null && _runCubit.state.runId == null) {
           _runCubit.bindRun(
             runId: event.runId!,
-            conversationId:
-                event.conversationId.isNotEmpty
-                    ? event.conversationId
-                    : state.conversationId,
+            conversationId: event.conversationId.isNotEmpty
+                ? event.conversationId
+                : state.conversationId,
           );
         }
         _runCubit.ingestEvent(event);
 
-        if (event.chatVisible &&
-            event.kind != 'user_message' &&
-            (event.actor == TimelineActor.system ||
-                event.actor == TimelineActor.orchestrator ||
-                event.kind == 'error' ||
-                event.kind == 'slash')) {
-          emit(state.copyWith(messages: [...state.messages, event]));
+        // Chat transcript: final_reply, user, failures — not process steps.
+        // (Bugfix: old filter only allowed system/orchestrator actors, so
+        // final_reply from grok/codex never appeared.)
+        if (isChatTranscriptEvent(event) &&
+            event.kind.toLowerCase() != 'user_prompt' &&
+            event.kind.toLowerCase() != 'user_message') {
+          final already = state.messages.any((m) => m.id == event.id);
+          if (!already) {
+            emit(state.copyWith(messages: [...state.messages, event]));
+          }
         }
 
         if (event.conversationId.isNotEmpty &&
@@ -260,8 +263,19 @@ class ChatCubit extends Cubit<ChatState> {
       onError: (Object e) {
         emit(state.copyWith(sending: false, error: e.toString()));
       },
-      onDone: () {
+      onDone: () async {
         emit(state.copyWith(sending: false));
+        // Reload persisted timeline so final_reply / fullText are complete.
+        final cid = state.conversationId;
+        if (cid == null || cid.isEmpty) return;
+        final result = await _getTimeline(cid);
+        result.fold((_) {}, (events) {
+          final visible =
+              events.where(isChatTranscriptEvent).toList(growable: false);
+          if (visible.isNotEmpty) {
+            emit(state.copyWith(messages: visible, sending: false));
+          }
+        });
       },
       cancelOnError: false,
     );

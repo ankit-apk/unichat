@@ -92,6 +92,13 @@ class _SettingsPageState extends State<SettingsPage> {
           if (state.baseUrl.isNotEmpty && _baseUrl.text.isEmpty) {
             _baseUrl.text = state.baseUrl;
           }
+          // Sync token field when secure store / Dio loads a token.
+          if (!state.saving &&
+              !state.loading &&
+              state.token.isNotEmpty &&
+              _token.text.isEmpty) {
+            _token.text = state.token;
+          }
           if (state.saved) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Settings saved')),
@@ -131,13 +138,64 @@ class _SettingsPageState extends State<SettingsPage> {
                 onChanged: context.read<SettingsCubit>().setToken,
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _folder,
-                decoration: const InputDecoration(
-                  labelText: 'Default project folder',
-                ),
-                onChanged: context.read<SettingsCubit>().setDefaultFolder,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _folder,
+                      decoration: const InputDecoration(
+                        labelText: 'Default project folder',
+                        hintText: '/absolute/path/to/repo',
+                      ),
+                      onChanged:
+                          context.read<SettingsCubit>().setDefaultFolder,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: state.saving
+                          ? null
+                          : () async {
+                              final path = await context
+                                  .read<SettingsCubit>()
+                                  .browseProjectFolder();
+                              if (path != null && mounted) {
+                                _folder.text = path;
+                              }
+                            },
+                      icon: const Icon(Icons.folder_open, size: 18),
+                      label: const Text('Browse…'),
+                    ),
+                  ),
+                ],
               ),
+              if (state.recentProjects.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text('Recent projects', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                ...state.recentProjects.map(
+                  (p) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.history, size: 18),
+                    title: Text(
+                      p,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    onTap: () async {
+                      await context
+                          .read<SettingsCubit>()
+                          .applyProjectFolder(p);
+                      if (mounted) _folder.text = p;
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 28),
               Text('Personas', style: theme.textTheme.titleMedium),
               const SizedBox(height: 4),

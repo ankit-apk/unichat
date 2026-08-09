@@ -3,13 +3,15 @@ import '../../core/network/dio_client.dart';
 import '../../core/utils/result.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../datasources/error_mapper.dart';
+import '../datasources/secure_token_store.dart';
 import '../datasources/unichat_remote_datasource.dart';
 
 class AuthRepositoryImpl implements AuthRepository {
-  AuthRepositoryImpl(this._client, this._remote);
+  AuthRepositoryImpl(this._client, this._remote, this._tokenStore);
 
   final DioClient _client;
   final UnichatRemoteDatasource _remote;
+  final SecureTokenStore _tokenStore;
 
   @override
   String? get storedToken {
@@ -19,7 +21,13 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> setToken(String? token) async {
-    _client.setToken(token ?? '');
+    final t = (token ?? '').trim();
+    _client.setToken(t);
+    if (t.isEmpty) {
+      await _tokenStore.clear();
+    } else {
+      await _tokenStore.setToken(t);
+    }
   }
 
   void updateConfig(ConnectionConfig config) {
@@ -62,7 +70,7 @@ class AuthRepositoryImpl implements AuthRepository {
       if (bootstrap != null &&
           bootstrap.isNotEmpty &&
           (_client.config.apiToken.isEmpty)) {
-        _client.setToken(bootstrap);
+        await setToken(bootstrap);
       }
       return Success(status);
     } catch (e) {
@@ -82,6 +90,10 @@ class AuthRepositoryImpl implements AuthRepository {
           apiToken: apiToken,
         ),
       );
+    }
+    // Persist caller-supplied token (including empty → clear).
+    if (apiToken != null) {
+      await setToken(apiToken);
     }
     final healthResult = await health();
     final authResult = await authStatus();
