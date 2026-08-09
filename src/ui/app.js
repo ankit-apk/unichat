@@ -491,8 +491,8 @@ function setEmptyTimeline(root) {
   const wfs = appSettings?.workflows || [];
   const hasCast = (appSettings?.personas || []).length > 0;
   const recipeChip = wfs.length
-    ? `<button type="button" class="empty-suggestion" data-mode="workflow" data-workflow="${escapeHtml(wfs[0].id)}" data-suggestion="">Run workflow: ${escapeHtml(wfs[0].name)}</button>`
-    : `<button type="button" class="empty-suggestion" data-open-settings="workflows">Build a workflow</button>`;
+    ? `<button type="button" class="empty-suggestion" data-mode="workflow" data-workflow="${escapeHtml(wfs[0].id)}" data-suggestion="">Team recipe: ${escapeHtml(wfs[0].name)}</button>`
+    : `<button type="button" class="empty-suggestion" data-open-settings="workflows">Add a team recipe</button>`;
   const castChip = hasCast
     ? ""
     : `<button type="button" class="empty-suggestion" data-open-settings="personas">Create personas</button>`;
@@ -500,7 +500,7 @@ function setEmptyTimeline(root) {
     <div class="timeline-empty">
       <div class="empty-icon">✦</div>
       <h3>Start a chat</h3>
-      <p>Auto routes for you. Or cast a team: Settings → Personas → Workflows, then pick a recipe in the composer. Work stays isolated until Apply.</p>
+      <p>Auto routes for you. Optional <strong>Team recipes</strong> cast agents for one message (Settings → Personas → Team recipes). Code stays isolated until Apply.</p>
       <div class="empty-suggestions">
         <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Explain codebase</button>
         <button type="button" class="empty-suggestion" data-mode="plan" data-suggestion="Make a plan for ">Create a plan</button>
@@ -543,7 +543,8 @@ function setEmptyTimeline(root) {
       if (mode === "workflow" && wfId) {
         $("prompt").value =
           button.dataset.suggestion ||
-          "Run this workflow on the active project.";
+          "Run this team recipe on the active project.";
+        updateComposerCastStrip();
         autoGrowPrompt();
         $("prompt").focus();
         return;
@@ -653,8 +654,8 @@ function showSettingsSection(section) {
     general: "General defaults for new runs",
     agents: "ACP agents, models, and option defaults",
     pipeline: "Editor / reviewer slots and rounds",
-    personas: "Cast members — name, CLI, system prompt",
-    workflows: "Recipes that chain personas by job",
+    personas: "Named specialists over a CLI",
+    workflows: "Team recipes — cast for one message",
     workspace: "Isolation and safety notes",
   };
   $("settings-subtitle").textContent = titles[section] || "Settings";
@@ -1081,33 +1082,49 @@ function personaOptionsHtml(selected) {
     .join("");
 }
 
+function personaOneLiner(p) {
+  const agent =
+    (appSettings?.agents || []).find((a) => a.id === p.agentId)?.name ||
+    p.agentId ||
+    "CLI";
+  const access = p.access === "read-only" ? "read-only" : "can edit";
+  return `${agent} · ${access}`;
+}
+
 function renderPersonasList() {
   const root = $("personas-list");
   if (!root || !appSettings) return;
   if (!Array.isArray(appSettings.personas)) appSettings.personas = [];
   root.innerHTML = appSettings.personas
-    .map(
-      (p, i) => `<div class="persona-card" data-persona-idx="${i}">
-      <h4>${escapeHtml(p.name || "Persona")}</h4>
-      <label>Name<input type="text" data-p-field="name" value="${escapeHtml(p.name || "")}" /></label>
-      <label>Backing agent
-        <select data-p-field="agentId">${agentOptionsHtml(p.agentId)}</select>
-      </label>
-      <label>Access
-        <select data-p-field="access">
-          <option value="read-write"${p.access !== "read-only" ? " selected" : ""}>read-write</option>
-          <option value="read-only"${p.access === "read-only" ? " selected" : ""}>read-only</option>
-        </select>
-      </label>
-      <label>System prompt
-        <textarea data-p-field="systemPrompt">${escapeHtml(p.systemPrompt || "")}</textarea>
-      </label>
-      <div class="persona-card-actions">
+    .map((p, i) => {
+      const initial = (p.name || "?").trim().charAt(0).toUpperCase() || "?";
+      return `<div class="persona-card" data-persona-idx="${i}">
+      <div class="persona-card-head">
+        <span class="persona-avatar" aria-hidden="true">${escapeHtml(initial)}</span>
+        <div class="persona-card-titles">
+          <input class="persona-name-input" type="text" data-p-field="name" value="${escapeHtml(p.name || "")}" aria-label="Persona name" />
+          <p class="persona-one-liner muted">${escapeHtml(personaOneLiner(p))}</p>
+        </div>
         <button type="button" class="ghost compact" data-persona-del="${i}">Delete</button>
       </div>
-    </div>`,
-    )
-    .join("") || `<p class="muted">No personas yet. Add one to cast named agents.</p>`;
+      <div class="persona-card-fields">
+        <label>CLI
+          <select data-p-field="agentId">${agentOptionsHtml(p.agentId)}</select>
+        </label>
+        <label>Access
+          <select data-p-field="access">
+            <option value="read-write"${p.access !== "read-only" ? " selected" : ""}>Can edit (isolated)</option>
+            <option value="read-only"${p.access === "read-only" ? " selected" : ""}>Read-only</option>
+          </select>
+        </label>
+      </div>
+      <details class="persona-advanced">
+        <summary>Personality (system prompt)</summary>
+        <textarea data-p-field="systemPrompt" rows="4">${escapeHtml(p.systemPrompt || "")}</textarea>
+      </details>
+    </div>`;
+    })
+    .join("") || `<p class="muted">No personas yet. Add specialists, then build a team recipe from a template.</p>`;
 
   root.querySelectorAll("[data-p-field]").forEach((el) => {
     el.addEventListener("input", () => {
@@ -1115,10 +1132,14 @@ function renderPersonasList() {
       syncPersonasFromDom();
       fillWorkflowSelect();
       renderWorkflowsList();
+      updateComposerCastStrip();
     });
     el.addEventListener("change", () => {
       markDirty();
       syncPersonasFromDom();
+      renderPersonasList();
+      fillWorkflowSelect();
+      updateComposerCastStrip();
     });
   });
   root.querySelectorAll("[data-persona-del]").forEach((btn) => {
@@ -1129,6 +1150,7 @@ function renderPersonasList() {
       renderPersonasList();
       renderWorkflowsList();
       fillWorkflowSelect();
+      updateComposerCastStrip();
     });
   });
 }
@@ -1159,36 +1181,195 @@ function collectPersonasFromForm() {
   return appSettings?.personas || [];
 }
 
-const WF_JOBS = [
+const WF_JOBS_PRIMARY = [
   "ask",
   "plan",
-  "review_plan",
   "edit",
-  "review",
   "implement",
-  "custom",
+  "review",
+  "review_plan",
 ];
+const WF_JOBS_ALL = [...WF_JOBS_PRIMARY, "custom"];
 const WF_JOB_LABELS = {
-  ask: "Ask (read-only)",
-  plan: "Plan + tickets",
+  ask: "Answer or investigate",
+  plan: "Create a plan",
   review_plan: "Review plan",
-  edit: "Edit in isolation",
-  review: "Review concrete patch",
-  implement: "Implement ticket",
-  custom: "Custom",
+  edit: "Change code",
+  review: "Review code",
+  implement: "Implement a ticket",
+  custom: "Custom (advanced)",
 };
+
+/** D034 templates for template-first create (mirrors server personas.ts). */
+const RECIPE_TEMPLATES_UI = [
+  {
+    id: "careful_change",
+    name: "Careful change",
+    description: "Change code → concrete review",
+    steps: [
+      { job: "edit", label: "Change code", preferAccess: "read-write" },
+      { job: "review", label: "Review code", preferAccess: "read-only" },
+    ],
+  },
+  {
+    id: "plan_critique",
+    name: "Plan and critique",
+    description: "Plan → plan review (no code)",
+    steps: [
+      { job: "plan", label: "Create a plan", preferAccess: "read-only" },
+      { job: "review_plan", label: "Review plan", preferAccess: "read-only" },
+    ],
+  },
+  {
+    id: "implement_careful",
+    name: "Implement ticket carefully",
+    description: "Implement ticket → review",
+    steps: [
+      { job: "implement", label: "Implement ticket", preferAccess: "read-write" },
+      { job: "review", label: "Review code", preferAccess: "read-only" },
+    ],
+  },
+  {
+    id: "dual_review",
+    name: "Dual review",
+    description: "Change code → two reviews (pause after first)",
+    steps: [
+      { job: "edit", label: "Change code", preferAccess: "read-write" },
+      {
+        job: "review",
+        label: "First review",
+        preferAccess: "read-only",
+        awaitApproval: true,
+      },
+      { job: "review", label: "Second review", preferAccess: "read-only" },
+    ],
+  },
+  {
+    id: "plan_approve_build",
+    name: "Plan, approve, then build",
+    description: "Plan → critique → pause → change → review",
+    steps: [
+      { job: "plan", label: "Create a plan", preferAccess: "read-only" },
+      {
+        job: "review_plan",
+        label: "Review plan",
+        preferAccess: "read-only",
+        awaitApproval: true,
+      },
+      { job: "edit", label: "Change code", preferAccess: "read-write" },
+      { job: "review", label: "Review code", preferAccess: "read-only" },
+    ],
+  },
+];
+
+function pickPersonaForTemplate(prefer, used) {
+  const pool = appSettings?.personas || [];
+  const match = pool.find(
+    (p) =>
+      !used.has(p.id) &&
+      (prefer === "read-only"
+        ? p.access === "read-only"
+        : prefer === "read-write"
+          ? p.access !== "read-only"
+          : true),
+  );
+  return match || pool.find((p) => !used.has(p.id)) || pool[0];
+}
+
+function instantiateTemplateLocal(tpl) {
+  const used = new Set();
+  const steps = tpl.steps.map((ts, i) => {
+    const p = pickPersonaForTemplate(ts.preferAccess, used);
+    if (p) used.add(p.id);
+    return {
+      id: newLocalId("s"),
+      personaId: p?.id || "",
+      agentId: p?.agentId || appSettings.agents?.[0]?.id || "grok",
+      job: ts.job,
+      label: ts.label,
+      instructions: ts.instructions || "",
+      awaitApproval: !!ts.awaitApproval,
+    };
+  });
+  return {
+    id: newLocalId("wf"),
+    name: tpl.name,
+    description: tpl.description,
+    steps,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function recipeCastLineLocal(w) {
+  return (w.steps || [])
+    .map((s) => {
+      const p = (appSettings?.personas || []).find((x) => x.id === s.personaId);
+      const job = (s.label || WF_JOB_LABELS[s.job] || s.job).toLowerCase();
+      return `${p?.name || "Agent"} (${job})`;
+    })
+    .join(" → ");
+}
+
+function jobOptionsHtml(selected) {
+  const jobs = WF_JOBS_ALL.includes(selected)
+    ? WF_JOBS_ALL
+    : [...WF_JOBS_PRIMARY, selected].filter(Boolean);
+  return jobs
+    .map(
+      (j) =>
+        `<option value="${j}"${j === selected ? " selected" : ""}>${escapeHtml(WF_JOB_LABELS[j] || j)}</option>`,
+    )
+    .join("");
+}
+
+function renderRecipeTemplateBar() {
+  const bar = $("recipe-template-bar");
+  if (!bar) return;
+  if (!(appSettings?.personas || []).length) {
+    bar.innerHTML = "";
+    return;
+  }
+  bar.innerHTML = `
+    <p class="recipe-template-label">Start from a template</p>
+    <div class="recipe-template-chips">
+      ${RECIPE_TEMPLATES_UI.map(
+        (t) =>
+          `<button type="button" class="recipe-template-chip" data-recipe-tpl="${escapeHtml(t.id)}" title="${escapeHtml(t.description)}">${escapeHtml(t.name)}</button>`,
+      ).join("")}
+    </div>
+  `;
+  bar.querySelectorAll("[data-recipe-tpl]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-recipe-tpl");
+      const tpl = RECIPE_TEMPLATES_UI.find((t) => t.id === id);
+      if (!tpl || !appSettings) return;
+      if (!appSettings.workflows) appSettings.workflows = [];
+      appSettings.workflows.push(instantiateTemplateLocal(tpl));
+      markDirty();
+      renderWorkflowsList();
+      fillWorkflowSelect();
+      updateComposerCastStrip();
+    });
+  });
+}
 
 function renderWorkflowsList() {
   const root = $("workflows-list");
   if (!root || !appSettings) return;
   if (!Array.isArray(appSettings.workflows)) appSettings.workflows = [];
   syncPersonasFromDom();
+  renderRecipeTemplateBar();
   if (!(appSettings.personas || []).length) {
-    root.innerHTML = `<p class="muted">Add at least one persona first, then build a workflow that chains them.</p>`;
+    root.innerHTML = `<p class="muted">Add at least one persona first, then pick a template above.</p>`;
     return;
   }
   root.innerHTML = appSettings.workflows
     .map((w, wi) => {
+      const safety =
+        typeof workflowSafetyErrorClient === "function"
+          ? workflowSafetyErrorClient(w)
+          : null;
       const steps = (w.steps || [])
         .map((s, si) => {
           const persona = (appSettings.personas || []).find(
@@ -1196,69 +1377,73 @@ function renderWorkflowsList() {
           );
           const cli =
             s.agentId || persona?.agentId || appSettings.agents?.[0]?.id || "grok";
-          return `<div class="wf-step-row" data-wf="${wi}" data-step="${si}">
-          <div class="wf-step-num" aria-hidden="true">${si + 1}</div>
-          <label>Persona
-            <select data-s-field="personaId">${personaOptionsHtml(s.personaId)}</select>
-          </label>
-          <label>CLI / agent
-            <select data-s-field="agentId" required title="Which CLI runs this step">
-              <option value="" disabled${cli ? "" : " selected"}>— choose CLI —</option>
-              ${agentOptionsHtml(cli)}
-            </select>
-          </label>
-          <label>Job
-            <select data-s-field="job">
-              ${WF_JOBS.map(
-                (j) =>
-                  `<option value="${j}"${s.job === j ? " selected" : ""}>${escapeHtml(WF_JOB_LABELS[j] || j)}</option>`,
-              ).join("")}
-            </select>
-          </label>
-          <label>Label
-            <input type="text" data-s-field="label" value="${escapeHtml(s.label || "")}" placeholder="Propose" />
-          </label>
-          <button type="button" class="ghost compact" data-step-del="${wi}:${si}" title="Remove step">×</button>
-          <label style="grid-column:1/-1">Instructions
-            <input type="text" data-s-field="instructions" value="${escapeHtml(s.instructions || "")}" placeholder="Optional step brief" />
-          </label>
-          <label class="check-row compact-check wf-step-pause" style="grid-column:1/-1">
-            <input type="checkbox" data-s-field="awaitApproval"${s.awaitApproval ? " checked" : ""} />
-            <span>Pause for me before the next step</span>
-          </label>
+          return `<div class="wf-step-vertical" data-wf="${wi}" data-step="${si}">
+          <div class="wf-step-rail">
+            <span class="wf-step-num">${si + 1}</span>
+            ${si < (w.steps || []).length - 1 ? '<span class="wf-step-connector" aria-hidden="true"></span>' : ""}
+          </div>
+          <div class="wf-step-body">
+            <div class="wf-step-main">
+              <label>Who
+                <select data-s-field="personaId">${personaOptionsHtml(s.personaId)}</select>
+              </label>
+              <label>Job
+                <select data-s-field="job">${jobOptionsHtml(s.job)}</select>
+              </label>
+              <button type="button" class="ghost compact" data-step-del="${wi}:${si}" title="Remove step">×</button>
+            </div>
+            <label class="check-row compact-check wf-step-pause">
+              <input type="checkbox" data-s-field="awaitApproval"${s.awaitApproval ? " checked" : ""} />
+              <span>Pause for me before the next step</span>
+            </label>
+            <details class="wf-step-advanced">
+              <summary>Advanced</summary>
+              <label>Label
+                <input type="text" data-s-field="label" value="${escapeHtml(s.label || "")}" placeholder="Optional display label" />
+              </label>
+              <label>CLI override
+                <select data-s-field="agentId">
+                  <option value=""${!cli ? " selected" : ""}>Use persona default</option>
+                  ${agentOptionsHtml(cli)}
+                </select>
+              </label>
+              <label>Step brief
+                <input type="text" data-s-field="instructions" value="${escapeHtml(s.instructions || "")}" />
+              </label>
+            </details>
+          </div>
         </div>`;
         })
         .join("");
-      const castPreview = (w.steps || [])
-        .map((s) => {
-          const p = (appSettings.personas || []).find((x) => x.id === s.personaId);
-          return p?.name || "?";
-        })
-        .join(" → ");
+      const castPreview = recipeCastLineLocal(w);
       return `<div class="workflow-card" data-workflow-idx="${wi}">
-        <h4>${escapeHtml(w.name || "Workflow")}</h4>
-        ${castPreview ? `<p class="wf-cast-preview muted">${escapeHtml(castPreview)}</p>` : ""}
-        <label>Name<input type="text" data-w-field="name" value="${escapeHtml(w.name || "")}" /></label>
-        <label>Description<input type="text" data-w-field="description" value="${escapeHtml(w.description || "")}" placeholder="When to use this recipe" /></label>
-        <div class="wf-steps">${steps || '<p class="muted">No steps — add who acts and their job</p>'}</div>
+        <div class="workflow-card-head">
+          <input class="workflow-name-input" type="text" data-w-field="name" value="${escapeHtml(w.name || "Team recipe")}" aria-label="Recipe name" />
+          <button type="button" class="ghost compact" data-workflow-del="${wi}">Delete</button>
+        </div>
+        ${castPreview ? `<p class="wf-cast-preview">${escapeHtml(castPreview)}</p>` : ""}
+        ${safety ? `<p class="wf-safety-error">${escapeHtml(safety)}</p>` : ""}
+        <label class="wf-desc-label">When to use
+          <input type="text" data-w-field="description" value="${escapeHtml(w.description || "")}" placeholder="One-line outcome" />
+        </label>
+        <div class="wf-steps-vertical">${steps || '<p class="muted">No steps — add who acts and their job</p>'}</div>
         <div class="workflow-card-actions">
           <button type="button" class="secondary compact" data-step-add="${wi}">Add step</button>
-          <button type="button" class="ghost compact" data-workflow-del="${wi}">Delete workflow</button>
         </div>
       </div>`;
     })
-    .join("") || `<p class="muted">No workflows yet. Add one that chains personas (e.g. edit → review → plan).</p>`;
+    .join("") || `<p class="muted">No team recipes yet. Pick a template above (e.g. Careful change).</p>`;
 
   root.querySelectorAll("[data-w-field], [data-s-field]").forEach((el) => {
     el.addEventListener("input", () => {
       markDirty();
       syncWorkflowsFromDom();
       fillWorkflowSelect();
+      updateComposerCastStrip();
     });
     el.addEventListener("change", () => {
-      // When persona changes, default CLI to that persona's backing agent
       if (el.getAttribute("data-s-field") === "personaId") {
-        const row = el.closest(".wf-step-row");
+        const row = el.closest(".wf-step-vertical");
         const agentSel = row?.querySelector('[data-s-field="agentId"]');
         const p = (appSettings.personas || []).find((x) => x.id === el.value);
         if (agentSel && p?.agentId) agentSel.value = p.agentId;
@@ -1266,6 +1451,7 @@ function renderWorkflowsList() {
       markDirty();
       syncWorkflowsFromDom();
       fillWorkflowSelect();
+      updateComposerCastStrip();
     });
   });
   root.querySelectorAll("[data-workflow-del]").forEach((btn) => {
@@ -1275,6 +1461,7 @@ function renderWorkflowsList() {
       markDirty();
       renderWorkflowsList();
       fillWorkflowSelect();
+      updateComposerCastStrip();
     });
   });
   root.querySelectorAll("[data-step-add]").forEach((btn) => {
@@ -1286,8 +1473,8 @@ function renderWorkflowsList() {
         id: newLocalId("s"),
         personaId: personas[0]?.id || "",
         agentId: personas[0]?.agentId || appSettings.agents?.[0]?.id || "grok",
-        job: "edit",
-        label: "Step",
+        job: "review",
+        label: "Review code",
         instructions: "",
       });
       markDirty();
@@ -1304,6 +1491,20 @@ function renderWorkflowsList() {
   });
 }
 
+/** Client-side mirror of workflowSafetyError (no import from TS in app.js). */
+function workflowSafetyErrorClient(workflow) {
+  const write = new Set(["edit", "implement", "custom"]);
+  let lastWrite = -1;
+  let lastReview = -1;
+  (workflow.steps || []).forEach((s, i) => {
+    if (write.has(s.job)) lastWrite = i;
+    if (s.job === "review") lastReview = i;
+  });
+  if (lastWrite < 0) return null;
+  if (lastReview > lastWrite) return null;
+  return `This recipe can change files but has no Review code step after the last write. Add one before saving.`;
+}
+
 function syncWorkflowsFromDom() {
   if (!appSettings) return;
   const cards = document.querySelectorAll(".workflow-card");
@@ -1311,11 +1512,11 @@ function syncWorkflowsFromDom() {
   cards.forEach((card, wi) => {
     const prev = appSettings.workflows[wi] || {};
     const name =
-      card.querySelector(`[data-w-field="name"]`)?.value || "Workflow";
+      card.querySelector(`[data-w-field="name"]`)?.value || "Team recipe";
     const description =
       card.querySelector(`[data-w-field="description"]`)?.value || "";
     const steps = [];
-    card.querySelectorAll(".wf-step-row").forEach((row, si) => {
+    card.querySelectorAll(".wf-step-vertical").forEach((row, si) => {
       const prevS = (prev.steps || [])[si] || {};
       const g = (f) => row.querySelector(`[data-s-field="${f}"]`)?.value ?? "";
       const personaId = g("personaId");
@@ -1359,8 +1560,8 @@ function fillWorkflowSelect() {
   const wfs = appSettings?.workflows || [];
   const emptyLabel =
     normalizeMode(chatMode) === "workflow"
-      ? "— Choose recipe —"
-      : "Stock pipeline";
+      ? "— Choose team recipe —"
+      : "Off (stock path)";
   sel.innerHTML =
     `<option value="">${emptyLabel}</option>` +
     wfs
@@ -1375,6 +1576,29 @@ function fillWorkflowSelect() {
     if ([...sel.options].some((o) => o.value === def)) sel.value = def;
   }
   updateComposerChrome(chatMode);
+  updateComposerCastStrip();
+}
+
+function updateComposerCastStrip() {
+  const strip = $("composer-cast-strip");
+  if (!strip) return;
+  const id = ($("chat-workflow")?.value || "").trim();
+  if (!id) {
+    strip.hidden = true;
+    strip.textContent = "";
+    return;
+  }
+  const w = (appSettings?.workflows || []).find((x) => x.id === id);
+  if (!w) {
+    strip.hidden = true;
+    strip.textContent = "";
+    return;
+  }
+  const line = recipeCastLineLocal(w);
+  strip.textContent = line
+    ? `${w.name}: ${line} · Isolated until Apply`
+    : `${w.name} · Isolated until Apply`;
+  strip.hidden = false;
 }
 
 function normalizeMode(m) {
@@ -1399,11 +1623,11 @@ function updateComposerChrome(mode) {
   if (workflowOpt) workflowOpt.hidden = !showWorkflow;
   const wfControl = $("workflow-control");
   if (wfControl) {
-    // Only when user is in Workflow mode or has explicitly chosen a recipe.
-    // Empty "Default pipeline" is not a recipe (see workflowControlVisible).
+    // Team recipe picker: Workflow mode or an explicit recipe selected.
     const recipeOn = Boolean($("chat-workflow")?.value);
     wfControl.hidden = !(m === "workflow" || recipeOn);
   }
+  updateComposerCastStrip();
   const planWrap = $("opt-plan-review-wrap");
   const askWrap = $("opt-ask-review-wrap");
   if (planWrap) planWrap.hidden = !(m === "plan" || m === "auto");
@@ -1983,6 +2207,13 @@ async function applyRun(paths, force = false) {
 async function saveSettings() {
   const body = collectSettingsFromForm();
   if (!body) return false;
+  for (const w of body.workflows || []) {
+    const se = workflowSafetyErrorClient(w);
+    if (se) {
+      $("settings-status").textContent = se;
+      return false;
+    }
+  }
   try {
     const res = await api("/api/settings", {
       method: "PATCH",
@@ -1996,6 +2227,7 @@ async function saveSettings() {
     renderPersonasList();
     renderWorkflowsList();
     fillWorkflowSelect();
+    updateComposerCastStrip();
     return true;
   } catch (e) {
     $("settings-status").textContent = String(e.message || e);
@@ -2409,7 +2641,7 @@ async function sendPrompt(extra = {}) {
 
   if (effectiveMode === "workflow" && !selectedWorkflowId) {
     $("status").textContent =
-      "Choose a workflow recipe in the composer (or Settings → Workflows)";
+      "Choose a team recipe in the composer (or Settings → Team recipes)";
     updateComposerChrome("workflow");
     if ($("chat-workflow")) $("chat-workflow").focus();
     return;
@@ -2419,8 +2651,19 @@ async function sendPrompt(extra = {}) {
     selectedWorkflowId &&
     !(appSettings.workflows || []).some((w) => w.id === selectedWorkflowId)
   ) {
-    $("status").textContent = "Unknown workflow — open Settings and save your recipes";
+    $("status").textContent =
+      "Unknown team recipe — open Settings and save your recipes";
     return;
+  }
+  if (selectedWorkflowId) {
+    const wf = (appSettings.workflows || []).find(
+      (w) => w.id === selectedWorkflowId,
+    );
+    const se = wf && workflowSafetyErrorClient(wf);
+    if (se) {
+      $("status").textContent = se;
+      return;
+    }
   }
 
   // Remember for this and future chats without re-asking.
@@ -2542,6 +2785,71 @@ async function sendPrompt(extra = {}) {
   }
 }
 
+/** Cast timeline rows for team-recipe runs (run-summary card). */
+function buildCastTimelineRows(events, run) {
+  const stepEv = events.filter((e) => e.kind === "workflow_step");
+  const byIndex = new Map();
+  let totalSteps = 0;
+  for (const e of stepEv) {
+    const p = e.payload || {};
+    const idx = Number(p.stepIndex ?? 0);
+    const name = p.persona?.name || "Agent";
+    const job = p.step?.label || p.step?.job || "step";
+    byIndex.set(idx, `${name} · ${job}`);
+    if (p.totalSteps) totalSteps = Math.max(totalSteps, Number(p.totalSteps));
+  }
+  totalSteps = Math.max(totalSteps, byIndex.size);
+  const running = ![
+    "completed",
+    "failed",
+    "quarantined",
+    "cancelled",
+    "awaiting_approval",
+    "awaiting_more_cycles",
+  ].includes(run.state);
+  const nextIdx =
+    typeof run.checkpoint?.nextStepIndex === "number"
+      ? run.checkpoint.nextStepIndex
+      : byIndex.size;
+  const rows = [];
+  for (let i = 0; i < totalSteps; i++) {
+    const label = byIndex.get(i) || `Step ${i + 1}`;
+    let state = "pending";
+    if (byIndex.has(i)) {
+      if (running && i === byIndex.size - 1 && run.state !== "awaiting_more_cycles")
+        state = "active";
+      else state = "done";
+    } else if (running && i === nextIdx) {
+      state = "active";
+    } else if (i < nextIdx) {
+      state = "done";
+    }
+    if (run.state === "awaiting_more_cycles" && i === (run.checkpoint?.nextStepIndex ?? 0) - 1)
+      state = "done";
+    if (run.state === "awaiting_more_cycles" && i === (run.checkpoint?.nextStepIndex ?? 0))
+      state = "pending";
+    rows.push({ state, label });
+  }
+  const hasVerify = events.some(
+    (e) =>
+      e.kind === "gates" ||
+      e.kind === "awaiting_approval" ||
+      (e.kind === "mission_stage" && /verif/i.test(e.summary || "")),
+  );
+  if (hasVerify || run.state === "verifying" || run.outcome === "changes_ready") {
+    const verifyDone =
+      run.state === "awaiting_approval" ||
+      run.outcome === "changes_ready" ||
+      run.outcome === "applied" ||
+      run.state === "completed";
+    rows.push({
+      state: verifyDone ? "done" : running || run.state === "verifying" ? "active" : "pending",
+      label: "Final verification",
+    });
+  }
+  return rows;
+}
+
 function statusForRun(run) {
   if (!run) return "Done";
   const outcome = run.outcome;
@@ -2637,13 +2945,13 @@ function renderRunSummary(runs = [], events = []) {
     icon.classList.add("warning");
     icon.textContent = "!";
     if (run.checkpoint?.workflowId) {
-      title.textContent = "Workflow paused";
+      title.textContent = "Team recipe paused";
       subtitle.textContent = run.error ||
         `Continue from step ${(run.checkpoint.nextStepIndex ?? 0) + 1}`;
       state.classList.add("warning");
-      state.textContent = "Continue workflow";
+      state.textContent = "Continue recipe";
       if ($("btn-more-cycles"))
-        $("btn-more-cycles").textContent = "Continue workflow";
+        $("btn-more-cycles").textContent = "Continue recipe";
     } else {
       title.textContent = "Review needs another pass";
       subtitle.textContent = `Reached ${run.currentRound || run.maxRounds || "the"} review rounds`;
@@ -2687,6 +2995,8 @@ function renderRunSummary(runs = [], events = []) {
       [mode === "plan" ? "Planned" : mode === "tickets" ? "Board updated" : "Answered", true],
       [mode === "plan" ? "Tickets ready" : "Read-only", true],
     ];
+  } else if (mode === "workflow" || run.checkpoint?.workflowId) {
+    steps = [];
   } else {
     steps = [
       ["Understood", true],
@@ -2698,6 +3008,40 @@ function renderRunSummary(runs = [], events = []) {
   $("run-summary-steps").innerHTML = steps
     .map(([label, done]) => `<span class="run-step ${done ? "done" : ""}">${escapeHtml(label)}</span>`)
     .join("");
+
+  // Team recipe cast timeline inside the run card (D034)
+  const castEl = $("run-summary-cast");
+  if (castEl) {
+    const isWf = mode === "workflow" || Boolean(run.checkpoint?.workflowId);
+    if (isWf) {
+      const castRows = buildCastTimelineRows(runEvents, run);
+      castEl.hidden = castRows.length === 0;
+      castEl.innerHTML = castRows
+        .map(
+          (r) =>
+            `<li class="cast-row cast-${r.state}"><span class="cast-mark" aria-hidden="true"></span><span>${escapeHtml(r.label)}</span></li>`,
+        )
+        .join("");
+      if (run.checkpoint?.workflowId && run.taskContext?.acceptanceNotes) {
+        const nameMatch = /Workflow:\s*([^(]+)/i.exec(
+          run.taskContext.acceptanceNotes || "",
+        );
+        if (nameMatch && !title.textContent.includes(nameMatch[1].trim())) {
+          // Prefer recipe name in title when available
+          if (
+            outcome === "changes_ready" ||
+            run.state === "awaiting_approval" ||
+            run.state === "awaiting_more_cycles"
+          ) {
+            title.textContent = `${nameMatch[1].trim().trim()} · ${title.textContent}`;
+          }
+        }
+      }
+    } else {
+      castEl.hidden = true;
+      castEl.innerHTML = "";
+    }
+  }
 
   card.hidden = false;
   if ($("btn-show-process"))
@@ -3660,6 +4004,7 @@ $("chat-workflow")?.addEventListener("change", () => {
     }
   }
   syncSessionTabs($("chat-workflow").value ? "workflow" : chatMode);
+  updateComposerCastStrip();
 });
 
 $("btn-persona-add")?.addEventListener("click", () => {
@@ -3682,33 +4027,29 @@ $("btn-persona-add")?.addEventListener("click", () => {
 
 $("btn-workflow-add")?.addEventListener("click", () => {
   if (!appSettings) return;
+  if (!(appSettings.personas || []).length) {
+    $("settings-status").textContent = "Add a persona first";
+    return;
+  }
   if (!appSettings.workflows) appSettings.workflows = [];
-  const p0 = appSettings.personas?.[0]?.id || "";
-  appSettings.workflows.push({
-    id: newLocalId("wf"),
-    name: "New workflow",
-    description: "",
-    steps: p0
-      ? [
-          {
-            id: newLocalId("s"),
-            personaId: p0,
-            agentId:
-              appSettings.personas?.find((p) => p.id === p0)?.agentId ||
-              appSettings.agents?.[0]?.id ||
-              "grok",
-            job: "edit",
-            label: "Edit",
-            instructions: "",
-          },
-        ]
-      : [],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  });
+  // Prefer careful-change template over empty blank
+  const careful = RECIPE_TEMPLATES_UI.find((t) => t.id === "careful_change");
+  appSettings.workflows.push(
+    careful
+      ? instantiateTemplateLocal(careful)
+      : {
+          id: newLocalId("wf"),
+          name: "Team recipe",
+          description: "",
+          steps: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+  );
   markDirty();
   renderWorkflowsList();
   fillWorkflowSelect();
+  updateComposerCastStrip();
 });
 
 // Boot

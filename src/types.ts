@@ -417,6 +417,8 @@ export interface RunCheckpoint {
   /** Workflow: next step index when paused (awaitApproval). */
   nextStepIndex?: number;
   workflowId?: string;
+  /** Concrete reviews accumulated for the current workflow review surface. */
+  workflowReviews?: ReviewResult[];
   /** Last synthesis title for UI without reloading report. */
   synthesisTitle?: string;
   gatesOk?: boolean;

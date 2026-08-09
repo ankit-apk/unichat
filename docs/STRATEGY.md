@@ -59,6 +59,14 @@ Open-source wedge: **auditable control plane** (hashes, gates, evidence, recover
 
 ---
 
+## 4.1 Team Recipe product boundary
+
+The user-facing product term is **Team Recipe**: an optional reusable lineup for one request. `workflow` remains the stable engine/API term. Recipes are linear and template-first; stock Auto/Execute remains the default path.
+
+File-changing recipes are not a weaker safety lane: they require concrete review after the final writer, deterministic aggregation across reviewers, final stable-tree verification, evidence, and the normal journaled Apply checkpoint. Read-only answer/plan recipes do not require code review. See [D034](DECISIONS.md#d034--team-recipes-ui-presets-over-workflow-jobs-concrete-review-is-mandatory-for-file-changes).
+
+---
+
 ## 5. Architecture additions (0.2)
 
 | Module | Role |

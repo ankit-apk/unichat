@@ -2513,7 +2513,7 @@ button.btn-block {
   color: var(--muted);
 }
 
-/* Personas & workflows */
+/* Personas & team recipes */
 .personas-list,
 .workflows-list {
   display: flex;
@@ -2531,10 +2531,55 @@ button.btn-block {
   flex-direction: column;
   gap: 0.45rem;
 }
-.persona-card h4,
-.workflow-card h4 {
-  margin: 0;
-  font-size: 0.84rem;
+.persona-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+.persona-avatar {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(96, 165, 250, 0.18));
+  color: var(--accent, #60a5fa);
+  font-weight: 700;
+  font-size: 0.9rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.persona-card-titles {
+  flex: 1;
+  min-width: 0;
+}
+.persona-name-input,
+.workflow-name-input {
+  width: 100%;
+  font-weight: 650;
+  font-size: 0.9rem;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+}
+.persona-one-liner {
+  margin: 0.15rem 0 0;
+  font-size: 0.72rem;
+}
+.persona-card-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+}
+.persona-advanced,
+.wf-step-advanced {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.persona-advanced summary,
+.wf-step-advanced summary {
+  cursor: pointer;
+  user-select: none;
 }
 .persona-card label,
 .workflow-card label {
@@ -2555,35 +2600,78 @@ button.btn-block {
 }
 .persona-card textarea,
 .workflow-card textarea {
-  min-height: 4rem;
+  min-height: 3.5rem;
   resize: vertical;
   font-family: var(--font);
 }
-.persona-card-actions,
+.workflow-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .workflow-card-actions {
   display: flex;
   gap: 0.4rem;
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
-.wf-steps {
+.recipe-template-bar {
+  margin-bottom: 0.85rem;
+}
+.recipe-template-label {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted-strong, var(--muted));
+}
+.recipe-template-chips {
   display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.recipe-template-chip {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-soft);
+  border-radius: var(--radius-pill, 999px);
+  padding: 0.28rem 0.65rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.recipe-template-chip:hover {
+  border-color: var(--accent, #60a5fa);
+  color: var(--text);
 }
 .wf-cast-preview {
-  margin: 0 0 0.25rem;
-  font-size: 0.72rem;
-  letter-spacing: 0.01em;
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted-strong, var(--muted));
+  line-height: 1.35;
 }
-.wf-step-row {
+.wf-safety-error {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--danger, #f87171);
+}
+.wf-desc-label {
+  margin-top: 0.15rem;
+}
+.wf-steps-vertical {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 0.35rem;
+}
+.wf-step-vertical {
   display: grid;
-  grid-template-columns: auto 1.1fr 1.1fr 1.2fr 1fr auto;
-  gap: 0.35rem;
-  align-items: end;
-  padding: 0.4rem;
-  border-radius: 6px;
-  background: var(--panel);
-  border: 1px solid var(--border);
+  grid-template-columns: 1.6rem 1fr;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+.wf-step-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .wf-step-num {
   width: 1.35rem;
@@ -2595,10 +2683,97 @@ button.btn-block {
   font-weight: 700;
   display: grid;
   place-items: center;
-  margin-bottom: 0.15rem;
+  flex-shrink: 0;
+}
+.wf-step-connector {
+  flex: 1;
+  width: 2px;
+  min-height: 0.75rem;
+  background: var(--border);
+  margin: 0.15rem 0;
+}
+.wf-step-body {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 0.45rem 0.5rem 0.5rem;
+  margin-bottom: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.wf-step-main {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.35rem;
+  align-items: end;
 }
 .wf-step-pause {
-  margin-top: 0.15rem;
+  margin: 0;
+}
+.composer-cast-strip {
+  margin: 0.35rem 0 0;
+  padding: 0 0.15rem;
+  font-size: 0.72rem;
+  color: var(--muted-strong, var(--muted));
+  line-height: 1.35;
+}
+.composer-cast-strip[hidden] {
+  display: none !important;
+}
+.run-summary-cast {
+  list-style: none;
+  margin: 0.45rem 0 0.25rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  background: var(--panel-soft, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.run-summary-cast[hidden] {
+  display: none !important;
+}
+.cast-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.cast-row.cast-done {
+  color: var(--text-soft);
+}
+.cast-row.cast-active {
+  color: var(--text);
+  font-weight: 600;
+}
+.cast-mark {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  flex-shrink: 0;
+}
+.cast-done .cast-mark {
+  background: var(--teal, #2dd4bf);
+  border-color: var(--teal, #2dd4bf);
+}
+.cast-active .cast-mark {
+  background: var(--accent, #60a5fa);
+  border-color: var(--accent, #60a5fa);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.2);
+}
+.wf-step-row {
+  display: grid;
+  grid-template-columns: auto 1.1fr 1.1fr 1.2fr 1fr auto;
+  gap: 0.35rem;
+  align-items: end;
+  padding: 0.4rem;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
 }
 .wf-step-row label {
   margin: 0;

@@ -43,8 +43,8 @@ export function contextualModeOptions(input: {
 }
 
 /**
- * Workflow recipe picker visibility (composer).
- * Empty "Default pipeline" value is not a recipe — hide unless Workflow mode.
+ * Team recipe picker visibility (composer).
+ * Empty "Stock pipeline" value is not a recipe — hide unless Workflow mode.
  */
 export function workflowControlVisible(
   mode: string | undefined | null,
@@ -52,6 +52,24 @@ export function workflowControlVisible(
 ): boolean {
   const m = normalizeUiMode(mode);
   return m === "workflow" || Boolean(recipeId);
+}
+
+/** User-facing name for workflow mode / settings (API remains "workflow"). */
+export function teamRecipeLabel(): string {
+  return "Team recipe";
+}
+
+/**
+ * Composer cast strip under the recipe picker.
+ * Empty when no recipe selected.
+ */
+export function recipeCastStripText(
+  recipeName: string | null | undefined,
+  castLine: string | null | undefined,
+): string | null {
+  if (!recipeName && !castLine) return null;
+  if (castLine) return castLine;
+  return recipeName || null;
 }
 
 export type SafetyKind =

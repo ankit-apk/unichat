@@ -7,6 +7,8 @@ import {
   selectiveApplyAllowed,
   updateDiffSelectedCount,
   workflowControlVisible,
+  recipeCastStripText,
+  teamRecipeLabel,
 } from "./chrome_logic.js";
 
 describe("normalizeUiMode", () => {
@@ -53,6 +55,19 @@ describe("workflowControlVisible", () => {
   it("shows when a recipe is selected in any mode", () => {
     expect(workflowControlVisible("auto", "wf-1")).toBe(true);
     expect(workflowControlVisible("execute", "wf-1")).toBe(true);
+  });
+});
+
+describe("team recipe chrome", () => {
+  it("labels recipes for UI", () => {
+    expect(teamRecipeLabel()).toBe("Team recipe");
+  });
+  it("builds cast strip text", () => {
+    expect(recipeCastStripText(null, null)).toBeNull();
+    expect(recipeCastStripText("Careful change", "David → Lucy")).toBe(
+      "David → Lucy",
+    );
+    expect(recipeCastStripText("Careful change", null)).toBe("Careful change");
   });
 });
 

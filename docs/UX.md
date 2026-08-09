@@ -46,16 +46,18 @@ Ask → Plan → Approve → Execute (per ticket) → Review diff → Apply
 
 Ticket board states remain: **queued · in_progress · review · done · blocked** (empty columns hide dynamically).
 
-## Personas + workflows (cast model)
+## Personas + Team Recipes (workflow API)
 
 UniChat is a **chat-first control plane** for a reusable cast — not always-on room bots.
+
+Product definition: a Team Recipe is an optional, reusable lineup of agents for one request. Read-only recipes return an answer or plan; code-changing recipes work in isolation, require concrete review and verification, and wait for Apply. The UI rename is progressive; `workflow` remains the stable API/types/mode value.
 
 | Layer | Where | What |
 |-------|--------|------|
 | **Agent (CLI)** | Settings → Agents | Grok / Codex / other ACP profiles on PATH |
 | **Persona** | Settings → Personas | Named cast member: system prompt + default CLI + RO/RW *hint* |
-| **Workflow** | Settings → Workflows | Ordered recipe: persona × job × optional human pause |
-| **Activation** | Composer | Mode **Workflow** + recipe select, or pick recipe (forces workflow mode) |
+| **Team Recipe** | Settings → Workflows | Ordered recipe: persona × job × optional human pause |
+| **Activation** | Composer | Pick a recipe (internally forces `workflow` mode) |
 
 ### Jobs per step
 
@@ -64,15 +66,34 @@ UniChat is a **chat-first control plane** for a reusable cast — not always-on 
 - **edit / implement / custom** → isolation write seat (unless persona is RO)  
 - **ask / plan / review / review_plan** → read-only seat + concrete review when job is `review`  
 - **awaitApproval** → pause after the step; user continues from the run card  
+- Friendly builder roles remain UI presets over these jobs; the internal enum is not collapsed. `custom` is Advanced.
+- Any write-capable recipe requires `review` after its final writer and always performs final stable-tree verification.
+- Multiple reviews of one tree aggregate; earlier blocking/high findings cannot be erased by a later aligned response.
+
+### Initial template set
+
+| Template | Engine steps |
+|----------|--------------|
+| Careful change | `edit → review` |
+| Plan and critique | `plan → review_plan` |
+| Implement ticket carefully | `implement → review` |
+| Dual review | `edit → review → review` |
+| Plan, approve, then build | `plan → review_plan → pause → edit → review` |
 
 ### Chat activation
 
-1. Build personas and at least one workflow; **Save** (or Send auto-saves dirty settings).  
-2. Composer → **Workflow** → choose recipe (picker hidden in Auto unless a recipe is selected).  
-3. Send message — orchestrator runs steps with structured handoff; stock gates still apply before Apply.  
-4. Empty state offers **Run workflow: …** when recipes exist, or deep-links to Settings to build a cast.
+1. Build personas; add a recipe from a **template** (Settings → Team recipes). Save or Send auto-saves.  
+2. Composer → mode **Team recipe** (or pick a recipe) — cast strip shows who acts.  
+3. Send — steps reduce into the **run summary cast timeline** (not a wall of chat bubbles).  
+4. Empty state offers **Team recipe: …** when recipes exist.
 
 Safety remains isolation + concrete review + journaled apply. Persona prompts are **not** a security boundary.
+
+### Settings builder
+
+- **Personas:** compact card (name, CLI, access); system prompt under Personality.  
+- **Team recipes:** template chips first; vertical step rail (who + job + pause); Advanced holds CLI override / brief.  
+- Blank recipe is secondary; unsafe write recipes cannot save or run.
 
 ## Project concepts
 

@@ -116,13 +116,13 @@ Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 
 Legacy aliases: `change` / `implement` / `full` / `fast` → execute (fast skips second-harness review).
 
-## Personas + workflows (cast)
+## Personas + Team recipes (cast)
 
-1. **Settings → Personas** — create named cast members (prompt + backing CLI + RO/RW hint).  
-2. **Settings → Workflows** — chain personas into ordered steps (job = ask/plan/edit/review/…). Optional **pause for me** between steps.  
-3. **Chat** — set mode to **Workflow**, pick a recipe, Send. Dirty settings auto-save before the run.
+1. **Settings → Personas** — named specialists (CLI + access; personality optional).  
+2. **Settings → Team recipes** — start from a template (Careful change, Dual review, Plan then build, …).  
+3. **Chat** — pick a **Team recipe** (optional); cast strip shows the lineup; Send. Dirty settings auto-save.
 
-Example seed cast: David (edit) · Lucy (review) · Luke (plan) · Drake (plan review), plus an **Edit → Dual review** recipe. Writes stay isolated until **Apply**.
+Code-changing recipes **must** include a concrete review after the last write and always final-verify before Apply. Multiple reviews aggregate (blocking findings are monotonic). Read-only recipes (plan/ask) skip code review. API mode remains `workflow`.
 
 ## Safety model
 

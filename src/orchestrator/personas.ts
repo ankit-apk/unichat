@@ -10,6 +10,7 @@ import type {
   SessionOptionValue,
   Workflow,
   WorkflowStep,
+  WorkflowStepJob,
 } from "../types.js";
 import { profileToAgentConfig } from "../settings/store.js";
 
@@ -165,86 +166,300 @@ export function defaultExamplePersonas(agents: AgentProfile[]): Persona[] {
   return out;
 }
 
-/** Human labels for workflow step jobs (UI). */
+/** Human labels for workflow step jobs (UI presets over the engine enum). */
 export const WORKFLOW_JOB_LABELS: Record<string, string> = {
-  ask: "Ask (read-only)",
-  plan: "Plan + tickets",
+  ask: "Answer or investigate",
+  plan: "Create a plan",
   review_plan: "Review plan",
-  edit: "Edit in isolation",
-  review: "Review concrete patch",
-  implement: "Implement ticket",
-  custom: "Custom",
+  edit: "Change code",
+  review: "Review code",
+  implement: "Implement a ticket",
+  custom: "Custom (advanced)",
 };
+
+/** Primary jobs shown in the builder; custom is Advanced. */
+export const PRIMARY_WORKFLOW_JOBS: WorkflowStepJob[] = [
+  "ask",
+  "plan",
+  "edit",
+  "implement",
+  "review",
+  "review_plan",
+];
 
 export function workflowJobLabel(job: string): string {
   return WORKFLOW_JOB_LABELS[job] || job.replace(/_/g, " ");
 }
 
-export function defaultExampleWorkflow(): Workflow {
-  const now = new Date().toISOString();
-  return {
-    id: "wf_propose_review_plan",
-    name: "Propose → Review → Plan → Plan review",
-    description:
-      "David edits in isolation, Lucy reviews the patch, Luke writes a plan, Drake critiques the plan.",
+const WRITE_CAPABLE_WORKFLOW_JOBS = new Set(["edit", "implement", "custom"]);
+
+export function isWriteCapableJob(job: string): boolean {
+  return WRITE_CAPABLE_WORKFLOW_JOBS.has(job);
+}
+
+/**
+ * File-changing recipes must review the final declared write surface.
+ * Read-only recipes (ask / plan / review_plan) do not require code review.
+ */
+export function workflowSafetyError(workflow: Workflow): string | null {
+  let lastWriteIndex = -1;
+  for (let i = 0; i < workflow.steps.length; i++) {
+    if (WRITE_CAPABLE_WORKFLOW_JOBS.has(workflow.steps[i]!.job)) {
+      lastWriteIndex = i;
+    }
+  }
+  if (lastWriteIndex < 0) return null;
+
+  let finalReviewIndex = -1;
+  for (let i = 0; i < workflow.steps.length; i++) {
+    if (workflow.steps[i]!.job === "review") finalReviewIndex = i;
+  }
+  if (finalReviewIndex > lastWriteIndex) return null;
+
+  return (
+    `Team recipe "${workflow.name}" can change files but has no concrete ` +
+    "code review after its final write-capable step. Add a Review code step " +
+    "after the last Change code / Implement ticket / Custom step."
+  );
+}
+
+/** One-line cast for composer / cards: "David (change code) → Lucy (review code)". */
+export function recipeCastLine(
+  workflow: Pick<Workflow, "steps" | "name">,
+  personas: Persona[],
+): string {
+  const byId = new Map(personas.map((p) => [p.id, p]));
+  const parts = (workflow.steps || []).map((s) => {
+    const name = byId.get(s.personaId)?.name || "Agent";
+    const job = (s.label || workflowJobLabel(s.job)).toLowerCase();
+    return `${name} (${job})`;
+  });
+  return parts.join(" → ");
+}
+
+export type RecipeTemplateId =
+  | "careful_change"
+  | "plan_critique"
+  | "implement_careful"
+  | "dual_review"
+  | "plan_approve_build";
+
+/** Template step before personas are bound. */
+export interface RecipeTemplateStep {
+  job: WorkflowStepJob;
+  label: string;
+  instructions?: string;
+  awaitApproval?: boolean;
+  /** Prefer RW vs RO persona when instantiating. */
+  preferAccess?: "read-write" | "read-only";
+}
+
+export interface RecipeTemplateDef {
+  id: RecipeTemplateId;
+  name: string;
+  description: string;
+  steps: RecipeTemplateStep[];
+}
+
+/** D034 initial template set — UI + seed source of truth. */
+export const RECIPE_TEMPLATES: RecipeTemplateDef[] = [
+  {
+    id: "careful_change",
+    name: "Careful change",
+    description: "Change code in isolation, then concrete review before Apply.",
     steps: [
       {
-        id: "s1",
-        personaId: "persona_david",
-        agentId: "grok",
         job: "edit",
-        label: "Propose changes",
-        instructions: "Implement the user request in the isolation workspace.",
+        label: "Change code",
+        instructions: "Implement the user request with a focused, reviewable diff.",
+        preferAccess: "read-write",
       },
       {
-        id: "s2",
-        personaId: "persona_lucy",
-        agentId: "codex",
         job: "review",
-        label: "Review patch",
-        instructions: "Review the concrete patch bundle and isolation tree.",
-      },
-      {
-        id: "s3",
-        personaId: "persona_luke",
-        agentId: "grok",
-        job: "plan",
-        label: "Create plan",
-        instructions:
-          "Using the user request and review findings, produce a structured plan with tickets.",
-      },
-      {
-        id: "s4",
-        personaId: "persona_drake",
-        agentId: "codex",
-        job: "review_plan",
-        label: "Review plan",
-        instructions: "Critique the plan structure, risks, and tickets.",
+        label: "Review code",
+        instructions: "Review the concrete isolation tree and patch bundle.",
+        preferAccess: "read-only",
       },
     ],
+  },
+  {
+    id: "plan_critique",
+    name: "Plan and critique",
+    description: "Draft a plan and tickets, then a second agent critiques the plan.",
+    steps: [
+      {
+        job: "plan",
+        label: "Create a plan",
+        instructions: "Produce goals, risks, and tickets. Do not edit code.",
+        preferAccess: "read-only",
+      },
+      {
+        job: "review_plan",
+        label: "Review plan",
+        instructions: "Challenge scope, risks, and weak acceptance criteria.",
+        preferAccess: "read-only",
+      },
+    ],
+  },
+  {
+    id: "implement_careful",
+    name: "Implement ticket carefully",
+    description: "Implement the next ticket, then concrete review.",
+    steps: [
+      {
+        job: "implement",
+        label: "Implement ticket",
+        instructions: "Implement the active or next ticket in isolation.",
+        preferAccess: "read-write",
+      },
+      {
+        job: "review",
+        label: "Review code",
+        instructions: "Review the concrete patch against ticket acceptance.",
+        preferAccess: "read-only",
+      },
+    ],
+  },
+  {
+    id: "dual_review",
+    name: "Dual review",
+    description:
+      "Change code, then two independent concrete reviews (pause after the first).",
+    steps: [
+      {
+        job: "edit",
+        label: "Change code",
+        instructions: "Implement with a focused, reviewable diff.",
+        preferAccess: "read-write",
+      },
+      {
+        job: "review",
+        label: "First review",
+        instructions: "Strict concrete review — bugs, security, tests.",
+        preferAccess: "read-only",
+        awaitApproval: true,
+      },
+      {
+        job: "review",
+        label: "Second review",
+        instructions:
+          "Independent second pass on the same tree. Residual risk and ship readiness.",
+        preferAccess: "read-only",
+      },
+    ],
+  },
+  {
+    id: "plan_approve_build",
+    name: "Plan, approve, then build",
+    description:
+      "Plan → critique → pause for you → change code → concrete review.",
+    steps: [
+      {
+        job: "plan",
+        label: "Create a plan",
+        instructions: "Break the request into tickets with acceptance criteria.",
+        preferAccess: "read-only",
+      },
+      {
+        job: "review_plan",
+        label: "Review plan",
+        instructions: "Critique the plan before any code changes.",
+        preferAccess: "read-only",
+        awaitApproval: true,
+      },
+      {
+        job: "edit",
+        label: "Change code",
+        instructions: "Implement according to the approved plan.",
+        preferAccess: "read-write",
+      },
+      {
+        job: "review",
+        label: "Review code",
+        instructions: "Review the concrete patch against the plan.",
+        preferAccess: "read-only",
+      },
+    ],
+  },
+];
+
+function pickPersona(
+  personas: Persona[],
+  prefer: "read-write" | "read-only" | undefined,
+  used: Set<string>,
+): Persona | undefined {
+  const pool = personas.filter((p) => p.id);
+  if (!pool.length) return undefined;
+  const match = pool.find(
+    (p) =>
+      !used.has(p.id) &&
+      (prefer === "read-only"
+        ? p.access === "read-only"
+        : prefer === "read-write"
+          ? p.access !== "read-only"
+          : true),
+  );
+  if (match) return match;
+  return pool.find((p) => !used.has(p.id)) || pool[0];
+}
+
+/** Bind a template to available personas (prefer unused cast members). */
+export function instantiateRecipeTemplate(
+  template: RecipeTemplateDef,
+  personas: Persona[],
+): Workflow {
+  const now = new Date().toISOString();
+  const used = new Set<string>();
+  const steps: WorkflowStep[] = template.steps.map((ts, i) => {
+    const persona =
+      pickPersona(personas, ts.preferAccess, used) || personas[0];
+    if (persona) used.add(persona.id);
+    if (!persona) {
+      return {
+        id: `s${i + 1}`,
+        personaId: "",
+        agentId: "grok",
+        job: ts.job,
+        label: ts.label,
+        instructions: ts.instructions,
+        awaitApproval: ts.awaitApproval,
+      };
+    }
+    return {
+      id: `s${i + 1}`,
+      personaId: persona.id,
+      agentId: persona.agentId,
+      job: ts.job,
+      label: ts.label,
+      instructions: ts.instructions,
+      awaitApproval: ts.awaitApproval,
+    };
+  });
+  return {
+    id: `wf_${template.id}_${Date.now().toString(36)}`,
+    name: template.name,
+    description: template.description,
+    steps,
     createdAt: now,
     updatedAt: now,
   };
 }
 
-/**
- * Dual-reviewer cast: editor + two independent concrete reviewers.
- * Requires David + Lucy + Drake seed personas.
- */
-export function defaultDualReviewWorkflow(): Workflow {
+/** Careful change seed (David → Lucy). Alias for tests / defaultExampleWorkflow. */
+export function defaultExampleWorkflow(): Workflow {
   const now = new Date().toISOString();
   return {
-    id: "wf_dual_review",
-    name: "Edit → Dual review",
+    id: "wf_careful_change",
+    name: "Careful change",
     description:
-      "David implements in isolation; Lucy then Drake review the concrete patch (pause after first review).",
+      "David changes code in isolation; Lucy reviews the concrete patch before Apply.",
     steps: [
       {
         id: "s1",
         personaId: "persona_david",
         agentId: "grok",
         job: "edit",
-        label: "Implement",
+        label: "Change code",
         instructions: "Implement the user request with a focused, reviewable diff.",
       },
       {
@@ -252,9 +467,38 @@ export function defaultDualReviewWorkflow(): Workflow {
         personaId: "persona_lucy",
         agentId: "codex",
         job: "review",
-        label: "Strict code review",
-        instructions:
-          "Review concrete isolation tree + patch. Focus on bugs, security, tests.",
+        label: "Review code",
+        instructions: "Review the concrete isolation tree and patch bundle.",
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function defaultDualReviewWorkflow(): Workflow {
+  const now = new Date().toISOString();
+  return {
+    id: "wf_dual_review",
+    name: "Dual review",
+    description:
+      "David implements; Lucy then Drake review the same concrete patch (pause after first).",
+    steps: [
+      {
+        id: "s1",
+        personaId: "persona_david",
+        agentId: "grok",
+        job: "edit",
+        label: "Change code",
+        instructions: "Implement with a focused, reviewable diff.",
+      },
+      {
+        id: "s2",
+        personaId: "persona_lucy",
+        agentId: "codex",
+        job: "review",
+        label: "First review",
+        instructions: "Strict concrete review — bugs, security, tests.",
         awaitApproval: true,
       },
       {
@@ -264,7 +508,7 @@ export function defaultDualReviewWorkflow(): Workflow {
         job: "review",
         label: "Second review",
         instructions:
-          "Independent second pass on the same concrete patch. Call out residual risk and ship readiness.",
+          "Independent second pass on the same tree. Residual risk and ship readiness.",
       },
     ],
     createdAt: now,
@@ -272,55 +516,204 @@ export function defaultDualReviewWorkflow(): Workflow {
   };
 }
 
-/** Seed workflows when personas include the example cast. */
+function planCritiqueWorkflow(): Workflow {
+  const now = new Date().toISOString();
+  return {
+    id: "wf_plan_critique",
+    name: "Plan and critique",
+    description: "Luke drafts a plan; Drake critiques it. No code changes.",
+    steps: [
+      {
+        id: "s1",
+        personaId: "persona_luke",
+        agentId: "grok",
+        job: "plan",
+        label: "Create a plan",
+        instructions: "Produce goals, risks, and tickets. Do not edit code.",
+      },
+      {
+        id: "s2",
+        personaId: "persona_drake",
+        agentId: "codex",
+        job: "review_plan",
+        label: "Review plan",
+        instructions: "Challenge scope, risks, and weak acceptance criteria.",
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function implementCarefulWorkflow(): Workflow {
+  const now = new Date().toISOString();
+  return {
+    id: "wf_implement_careful",
+    name: "Implement ticket carefully",
+    description: "David implements a ticket; Lucy reviews the concrete patch.",
+    steps: [
+      {
+        id: "s1",
+        personaId: "persona_david",
+        agentId: "grok",
+        job: "implement",
+        label: "Implement ticket",
+        instructions: "Implement the active or next ticket in isolation.",
+      },
+      {
+        id: "s2",
+        personaId: "persona_lucy",
+        agentId: "codex",
+        job: "review",
+        label: "Review code",
+        instructions: "Review the concrete patch against ticket acceptance.",
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function planApproveBuildWorkflow(): Workflow {
+  const now = new Date().toISOString();
+  return {
+    id: "wf_plan_approve_build",
+    name: "Plan, approve, then build",
+    description:
+      "Plan → critique → pause for you → change code → concrete review.",
+    steps: [
+      {
+        id: "s1",
+        personaId: "persona_luke",
+        agentId: "grok",
+        job: "plan",
+        label: "Create a plan",
+        instructions: "Break the request into tickets with acceptance criteria.",
+      },
+      {
+        id: "s2",
+        personaId: "persona_drake",
+        agentId: "codex",
+        job: "review_plan",
+        label: "Review plan",
+        instructions: "Critique the plan before any code changes.",
+        awaitApproval: true,
+      },
+      {
+        id: "s3",
+        personaId: "persona_david",
+        agentId: "grok",
+        job: "edit",
+        label: "Change code",
+        instructions: "Implement according to the approved plan.",
+      },
+      {
+        id: "s4",
+        personaId: "persona_lucy",
+        agentId: "codex",
+        job: "review",
+        label: "Review code",
+        instructions: "Review the concrete patch against the plan.",
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Seed Team Recipes when the example cast is present (D034 templates). */
 export function defaultExampleWorkflows(personas: Persona[]): Workflow[] {
   const ids = new Set(personas.map((p) => p.id));
+  const hasDavid = ids.has("persona_david");
+  const hasLucy = ids.has("persona_lucy");
+  const hasLuke = ids.has("persona_luke");
+  const hasDrake = ids.has("persona_drake");
   const out: Workflow[] = [];
-  if (
-    ids.has("persona_david") &&
-    ids.has("persona_lucy") &&
-    ids.has("persona_luke") &&
-    ids.has("persona_drake")
-  ) {
+
+  if (hasDavid && hasLucy) {
     out.push(defaultExampleWorkflow());
+    out.push(implementCarefulWorkflow());
   }
-  if (
-    ids.has("persona_david") &&
-    ids.has("persona_lucy") &&
-    ids.has("persona_drake")
-  ) {
+  if (hasLuke && hasDrake) {
+    out.push(planCritiqueWorkflow());
+  }
+  if (hasDavid && hasLucy && hasDrake) {
     out.push(defaultDualReviewWorkflow());
   }
-  // Minimal: any two personas → one simple edit→review if no full cast
+  if (hasDavid && hasLucy && hasLuke && hasDrake) {
+    out.push(planApproveBuildWorkflow());
+  }
+
   if (!out.length && personas.length >= 2) {
-    const editor =
-      personas.find((p) => p.access !== "read-only") || personas[0]!;
-    const reviewer =
-      personas.find((p) => p.id !== editor.id) || personas[1]!;
-    const now = new Date().toISOString();
-    out.push({
-      id: "wf_simple_edit_review",
-      name: `${editor.name} → ${reviewer.name}`,
-      description: "Edit in isolation, then concrete review.",
-      steps: [
-        {
-          id: "s1",
-          personaId: editor.id,
-          agentId: editor.agentId,
-          job: "edit",
-          label: "Edit",
-        },
-        {
-          id: "s2",
-          personaId: reviewer.id,
-          agentId: reviewer.agentId,
-          job: "review",
-          label: "Review",
-        },
-      ],
-      createdAt: now,
-      updatedAt: now,
-    });
+    const tpl = RECIPE_TEMPLATES.find((t) => t.id === "careful_change")!;
+    const wf = instantiateRecipeTemplate(tpl, personas);
+    wf.id = "wf_simple_edit_review";
+    out.push(wf);
   }
   return out;
+}
+
+/** Compact cast timeline rows for the run summary card. */
+export function castTimelineFromEvents(
+  events: Array<{
+    kind: string;
+    summary?: string;
+    payload?: unknown;
+  }>,
+  opts?: { totalSteps?: number; currentStep?: number; running?: boolean },
+): Array<{ state: "done" | "active" | "pending"; label: string }> {
+  const steps = events
+    .filter((e) => e.kind === "workflow_step")
+    .map((e) => {
+      const p = (e.payload || {}) as {
+        stepIndex?: number;
+        persona?: { name?: string };
+        step?: { label?: string; job?: string };
+      };
+      const name = p.persona?.name || "Agent";
+      const job = p.step?.label || p.step?.job || "step";
+      return {
+        index: p.stepIndex ?? 0,
+        label: `${name} · ${job}`,
+      };
+    });
+  // de-dupe by index (last wins)
+  const byIndex = new Map<number, string>();
+  for (const s of steps) byIndex.set(s.index, s.label);
+  const ordered = [...byIndex.entries()].sort((a, b) => a[0] - b[0]);
+  const total = opts?.totalSteps ?? ordered.length;
+  const current =
+    opts?.currentStep ??
+    (opts?.running ? ordered.length - 1 : ordered.length);
+  const rows: Array<{ state: "done" | "active" | "pending"; label: string }> =
+    [];
+  for (let i = 0; i < Math.max(total, ordered.length); i++) {
+    const label = ordered.find(([idx]) => idx === i)?.[1] || `Step ${i + 1}`;
+    let state: "done" | "active" | "pending" = "pending";
+    if (i < current) state = "done";
+    else if (i === current && opts?.running) state = "active";
+    else if (i < ordered.length && !opts?.running) state = "done";
+    else if (i === ordered.length - 1 && !opts?.running && ordered.length)
+      state = "done";
+    rows.push({ state, label });
+  }
+  // Final verification row when we saw gates / verifying
+  const hasVerify = events.some(
+    (e) =>
+      e.kind === "gates" ||
+      (typeof e.summary === "string" && /verif/i.test(e.summary)),
+  );
+  if (hasVerify || events.some((e) => e.kind === "awaiting_approval")) {
+    const verifyDone = events.some(
+      (e) =>
+        e.kind === "awaiting_approval" ||
+        e.kind === "completed" ||
+        e.kind === "apply_done",
+    );
+    rows.push({
+      state: verifyDone ? "done" : opts?.running ? "active" : "pending",
+      label: "Final verification",
+    });
+  }
+  return rows;
 }

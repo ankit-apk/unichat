@@ -47,9 +47,14 @@ export class ArtifactBus {
   private readonly workDir: string;
   private artifacts: ArtifactRef[] = [];
 
-  constructor(runId: string, workDir: string) {
+  constructor(
+    runId: string,
+    workDir: string,
+    initialArtifacts: ArtifactRef[] = [],
+  ) {
     this.runId = runId;
     this.workDir = workDir;
+    this.artifacts = [...initialArtifacts];
   }
 
   list(): ArtifactRef[] {

@@ -4,6 +4,20 @@ Record of architectural decisions and rejected approaches. Newest first within e
 
 ---
 
+## D034 — Team Recipes: UI presets over workflow jobs; concrete review is mandatory for file changes
+
+**Decision:** Present optional linear workflows as **Team Recipes** in user-facing UI while keeping `workflow` in API, types, persistence, and mode values. A recipe is a reusable lineup of agents for one request. Friendly roles are UI presets over the existing job enum; `ask`, `plan`, `review_plan`, `edit`, `implement`, `review`, and advanced `custom` retain their distinct engine semantics.
+
+Read-only recipes may complete without code review. Any recipe containing `edit`, `implement`, or `custom` must include a concrete `review` step **after its final write-capable step**; settings validation and run-time validation both enforce this. File-changing recipes always run final stable-tree verification. Multiple reviews of one tree aggregate deterministically: all reviews bind to the same tree, blocking/high findings survive later approvals, and “last reviewer aligned” is not consensus.
+
+The initial template set is: Careful change (`edit → review`), Plan and critique (`plan → review_plan`), Implement ticket carefully (`implement → review`), Dual review (`edit → review → review`), and Plan, approve, then build (`plan → review_plan → pause → edit → review`). The cast narrative belongs in one run-summary card with optional details, not as permanent chat-event spam.
+
+**Why:** “Workflow” exposed engine vocabulary before value, but a UI rename cannot overstate safety. The prior workflow runner could soft-align file changes without concrete review and could let a later reviewer erase an earlier blocker. Safety and deterministic evidence must precede templates and polish.
+
+**Status:** Accepted and implemented (2026-08-09): safety validation, multi-review aggregation, D034 templates, Team Recipe chrome, cast strip, vertical editor, run-card cast timeline.
+
+---
+
 ## D031 — Chat-first UX with contextual pipeline disclosure
 
 **Decision:** UniChat presents user/assistant conversation as the primary surface. Pipeline events reduce into a contextual run card; review opens on demand; mode, model, path, retry, and apply controls appear only when relevant.

@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-09** (personas + workflows cast product: chat activation, dual-review seed, await pause, dirty-settings auto-save)
+Last updated: **2026-08-09** (D034 Team recipes complete: safety + multi-review + templates + cast strip + vertical editor + run-card timeline)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 
@@ -53,6 +53,7 @@ Codex ACP: pinned package entry from `node_modules`.
 - **Synthesis layer** (one user-facing outcome card)
 - **Evidence / run report** (`run-report.json`, `GET /api/runs/:id/report`)
 - **Workflow final path uses stock-style gates** (+ isolation tests when configured)
+- **Team Recipe safety (D034):** file-changing workflows require concrete review after the final writer; multi-review blockers aggregate and survive pause/resume; final stable-tree verification is mandatory
 - **Mission stage labels** + continue-workflow resume from checkpoint
 - **Reliability pack** (`npm run reliability` / included in `npm run smoke`)
 - Loopback bind, API token auth, OS sandbox
@@ -64,6 +65,7 @@ Codex ACP: pinned package entry from `node_modules`.
 - Harden sandbox further; optional three-way merge
 - Phase 10: broader registry / parallel runs (**separate isolations only**)
 - Full unified ControlPlan executor (vocabulary landed; stock + workflow still separate entrypoints)
+- Team Recipe UX follow-up: UI-only rename, template-first creation, composer cast strip, run-card cast timeline, progressive persona/step editor
 - 1.0: freeze safety contracts + months of eval
 
 Strategy detail: [STRATEGY.md](STRATEGY.md). Pipeline checkpoints: [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md). Stabilization: [STABILIZATION.md](STABILIZATION.md).

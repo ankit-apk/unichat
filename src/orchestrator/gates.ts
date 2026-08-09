@@ -5,6 +5,78 @@
  */
 import type { GateResult, ReviewResult } from "../types.js";
 
+/**
+ * Deterministically combine independent reviews of one concrete tree.
+ * A later aligned review cannot erase an earlier blocking/high finding.
+ */
+export function aggregateReviews(
+  reviews: ReviewResult[],
+  expectedTreeId: string,
+): ReviewResult {
+  if (!reviews.length) {
+    return {
+      status: "malformed",
+      summary: "No concrete code review was produced",
+      findings: [
+        {
+          severity: "blocking",
+          message: "File-changing workflow completed without a concrete review",
+        },
+      ],
+      rawText: "",
+    };
+  }
+
+  const findings = reviews.flatMap((review) => review.findings);
+  const bindingFailures = reviews.flatMap((review, index) => {
+    if (review.reviewedTreeId === expectedTreeId) return [];
+    return [
+      {
+        severity: "blocking" as const,
+        message: review.reviewedTreeId
+          ? `Review ${index + 1} bound to ${review.reviewedTreeId}, expected ${expectedTreeId}`
+          : `Review ${index + 1} did not bind to the reviewed tree`,
+      },
+    ];
+  });
+  findings.push(...bindingFailures);
+
+  const hasMalformed = reviews.some((review) => review.status === "malformed");
+  const hasBlocked =
+    bindingFailures.length > 0 ||
+    reviews.some((review) => review.status === "blocked");
+  const hasAttention =
+    reviews.some((review) => review.status === "needs_attention") ||
+    findings.some(
+      (finding) =>
+        finding.severity === "blocking" || finding.severity === "high",
+    );
+
+  const status: ReviewResult["status"] = hasMalformed
+    ? "malformed"
+    : hasBlocked
+      ? "blocked"
+      : hasAttention
+        ? "needs_attention"
+        : "aligned";
+
+  return {
+    status,
+    summary: reviews
+      .map(
+        (review, index) =>
+          `Review ${index + 1} (${review.status}): ${review.summary}`,
+      )
+      .join("\n"),
+    findings,
+    reviewedTreeId:
+      bindingFailures.length === 0 ? expectedTreeId : undefined,
+    rawText: reviews
+      .map((review, index) => `--- REVIEW ${index + 1} ---\n${review.rawText}`)
+      .join("\n\n"),
+  };
+}
+
 export function evaluateGates(input: {
   review: ReviewResult;
   testsPassed: boolean;

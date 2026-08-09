@@ -39,12 +39,17 @@ import {
   unregisterActiveRun,
 } from "./run_control.js";
 import { parsePlanFromText, planPrompt, planReviewPrompt } from "./plan.js";
-import { parseReviewFromText, evaluateGates } from "./gates.js";
+import {
+  aggregateReviews,
+  parseReviewFromText,
+  evaluateGates,
+} from "./gates.js";
 import {
   getPersona,
   getWorkflow,
   personaToAgentConfig,
   roleForStep,
+  workflowSafetyError,
   wrapWithPersona,
 } from "./personas.js";
 import { finalizeSuccessfulApply } from "./run.js";
@@ -219,6 +224,8 @@ export async function executeWorkflowRun(
   if (!workflow?.steps?.length) {
     throw new Error(`Workflow not found or empty: ${opts.workflowId}`);
   }
+  const safetyError = workflowSafetyError(workflow);
+  if (safetyError) throw new Error(safetyError);
 
   const resuming = Boolean(opts.resumeFrom?.runId);
   const prior = resuming
@@ -294,8 +301,15 @@ export async function executeWorkflowRun(
   const stepOutputs: StepOutput[] = [];
   /** Same CLI+role as previous step → reuse session so agents "talk" in-thread. */
   let lastSessionKey: string | null = null;
-  const bus = new ArtifactBus(run.id, workDir);
-  let lastReview: ReviewResult | null = null;
+  const priorBus = resuming ? await ArtifactBus.load(workDir) : null;
+  const bus = new ArtifactBus(run.id, workDir, priorBus?.artifacts ?? []);
+  let concreteReviews: ReviewResult[] = [
+    ...(prior?.checkpoint?.workflowReviews ?? []),
+  ];
+  let lastReview: ReviewResult | null =
+    concreteReviews.length > 0 && run.resultTreeId
+      ? aggregateReviews(concreteReviews, run.resultTreeId)
+      : null;
   let lastGates: GateResult[] = [];
   let lastGatesOk: boolean | undefined;
   let testsPassed = true;
@@ -475,8 +489,10 @@ export async function executeWorkflowRun(
         `Step ${i + 1}/${workflow.steps.length}: ${persona.name} · ${cliId} · ${step.label || step.job}` +
           (forceNew ? " (new session)" : " (continuing session)"),
         {
-          chatVisible: true,
+          // Process log + run-card cast timeline only (D034 — not chat spam)
+          chatVisible: false,
           stepIndex: i,
+          totalSteps: workflow.steps.length,
           step,
           persona: {
             id: persona.id,
@@ -661,6 +677,18 @@ export async function executeWorkflowRun(
         run.patchBundlePath = bundlePath;
         run.resultTreeId = bundle.resultTreeId;
         changeCount = bundle.entries.length;
+        // A changed tree is a new concrete review surface. Earlier reviews no
+        // longer gate it; the validator requires a later review step.
+        if (
+          concreteReviews.some(
+            (review) => review.reviewedTreeId !== bundle.resultTreeId,
+          )
+        ) {
+          concreteReviews = [];
+          lastReview = null;
+          lastGates = [];
+          lastGatesOk = undefined;
+        }
         opts.store.updateRun(run);
         bus.pushPatch({
           changeCount,
@@ -708,26 +736,27 @@ export async function executeWorkflowRun(
         const after = await scanInventory(iso.isolationPath, policy);
         const frozen = run.resultTreeId || after.baselineId;
         const review = parseReviewFromText(result.text, frozen);
-        lastReview = review;
+        concreteReviews.push(review);
+        lastReview = aggregateReviews(concreteReviews, frozen);
         lastReviewSummary = [
-          review.summary,
-          ...review.findings.map((f) => `[${f.severity}] ${f.message}`),
+          lastReview.summary,
+          ...lastReview.findings.map((f) => `[${f.severity}] ${f.message}`),
         ].join("\n");
         bus.pushReview(review, i);
         emit(
           "review_done",
           agent.id === "codex" ? "codex" : "grok",
           `${review.status}: ${truncate(review.summary, 200)}`,
-          { chatVisible: true, review, stepIndex: i },
+          { chatVisible: false, review, stepIndex: i },
         );
         if (run.patchBundlePath && changeCount > 0) {
           const gates = evaluateGates({
-            review,
+            review: lastReview,
             testsPassed,
             testDetail,
             frozenTreeId: frozen,
             currentTreeId: frozen,
-            reviewedTreeId: review.reviewedTreeId || frozen,
+            reviewedTreeId: lastReview.reviewedTreeId,
             finalVerify: false,
           });
           lastGates = gates.gates;
@@ -737,7 +766,7 @@ export async function executeWorkflowRun(
             "gates",
             "orchestrator",
             gates.ok ? "Gates ok" : "Gates need attention",
-            { gates: gates.gates, chatVisible: true },
+            { gates: gates.gates, chatVisible: false, stepIndex: i },
           );
         }
       }
@@ -764,6 +793,7 @@ export async function executeWorkflowRun(
           pendingMoreCycles: true,
           nextStepIndex: i + 1,
           workflowId: workflow.id,
+          workflowReviews: concreteReviews,
           missionStage: "review",
           gatesOk: lastGatesOk,
         };
@@ -814,28 +844,15 @@ export async function executeWorkflowRun(
       );
       const frozen = run.resultTreeId || verifyTreeId;
 
-      // Soft review if no concrete review step produced one
-      const reviewForGates: ReviewResult =
-        lastReview ??
-        ({
-          status: "aligned",
-          summary: "No review step in workflow — soft-aligned for gates",
-          findings: [],
-          reviewedTreeId: frozen,
-          rawText: "",
-        } satisfies ReviewResult);
-
-      const hadReviewStep = workflow.steps.some((s) => s.job === "review");
-      // Stock parity: full final verify only when a concrete review step ran.
-      // Without review, still evaluate schema/tests/findings (no stable-hash final).
+      const reviewForGates = aggregateReviews(concreteReviews, frozen);
       const { ok, gates } = evaluateGates({
         review: reviewForGates,
         testsPassed,
         testDetail,
         frozenTreeId: frozen,
         currentTreeId: verifyTreeId,
-        reviewedTreeId: reviewForGates.reviewedTreeId || frozen,
-        finalVerify: hadReviewStep,
+        reviewedTreeId: reviewForGates.reviewedTreeId,
+        finalVerify: true,
       });
       lastGates = gates;
       lastGatesOk = ok;
@@ -847,7 +864,7 @@ export async function executeWorkflowRun(
         { gates, chatVisible: true, finalVerify: true },
       );
 
-      if (!ok && hadReviewStep) {
+      if (!ok) {
         // Do not mark ready to apply when stock gates fail after concrete review
         const synthesis = synthesizeFromBus(bus, {
           userPrompt: opts.prompt,
@@ -915,6 +932,7 @@ export async function executeWorkflowRun(
           workDir,
           evidencePath,
           workflowId: workflow.id,
+          workflowReviews: concreteReviews,
           gatesOk: false,
           synthesisTitle: synthesis.title,
           missionStage: "verify",
@@ -1018,6 +1036,7 @@ export async function executeWorkflowRun(
         workDir,
         evidencePath,
         workflowId: workflow.id,
+        workflowReviews: concreteReviews,
         gatesOk: ok,
         synthesisTitle: synthesis.title,
         missionStage: "apply",

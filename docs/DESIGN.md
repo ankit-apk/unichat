@@ -392,6 +392,19 @@ The default product surface is a conversation, not an orchestration dashboard.
 - User-facing outcomes distinguish **answered**, **no changes**, **changes ready**, **applied**, **failed**, and **quarantined**.
 - The interface always states whether work is isolated or has reached the live project.
 
+### 11.8 Team Recipe contract
+
+**Team Recipe** is the user-facing name for an optional, reusable lineup of agents for one request. Internal/API vocabulary remains `workflow`, and engine jobs retain their distinct semantics; friendly roles are presentation presets, not a collapsed execution model.
+
+- Read-only recipes (`ask`, `plan`, `review_plan`) may finish without a concrete code review.
+- A recipe with `edit`, `implement`, or `custom` must have a concrete `review` after the final write-capable step. Validate on settings save and again at run start.
+- Every file-changing recipe performs required final stable-tree verification before `changes_ready` or apply.
+- Multiple concrete reviews bind to the same review surface and aggregate deterministically. Blocking/high findings are monotonic until a new write creates a new review surface; a later aligned response cannot erase them.
+- Human pause/resume preserves the accumulated reviews and evidence for that review surface.
+- Recipe progress reduces into the durable run summary with optional process details; it does not become a wall of permanent chat bubbles.
+
+Initial templates: Careful change; Plan and critique; Implement ticket carefully; Dual review; Plan, approve, then build. Recipes remain linear in v1—no graphs, branching, or shared-isolation parallel writers.
+
 ---
 
 ## 12. Security summary

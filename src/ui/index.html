@@ -76,7 +76,7 @@
         <button type="button" class="settings-nav" data-settings-section="agents">Agents</button>
         <button type="button" class="settings-nav" data-settings-section="pipeline">Pipeline</button>
         <button type="button" class="settings-nav" data-settings-section="personas">Personas</button>
-        <button type="button" class="settings-nav" data-settings-section="workflows">Workflows</button>
+        <button type="button" class="settings-nav" data-settings-section="workflows">Team recipes</button>
         <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
       </div>
 
@@ -137,6 +137,7 @@
               <button id="btn-show-process" class="link-button" type="button" hidden>Details</button>
             </div>
             <div id="run-summary-steps" class="run-summary-steps"></div>
+            <ol id="run-summary-cast" class="run-summary-cast" hidden></ol>
             <div class="run-summary-actions">
               <button id="btn-approve-plan" class="primary" type="button" hidden>Approve plan</button>
               <button id="btn-request-plan-changes" class="secondary" type="button" hidden>Request changes</button>
@@ -171,13 +172,13 @@
                       <option value="plan">Plan</option>
                       <option value="execute">Execute</option>
                       <option value="tickets" id="mode-opt-tickets" hidden>Tickets</option>
-                      <option value="workflow" id="mode-opt-workflow" hidden>Workflow</option>
+                      <option value="workflow" id="mode-opt-workflow" hidden>Team recipe</option>
                     </select>
                   </label>
                   <label class="composer-mode-control" id="workflow-control" hidden>
-                    <span class="sr-only">Workflow recipe</span>
-                    <select id="chat-workflow" aria-label="Workflow recipe">
-                      <option value="">Stock pipeline</option>
+                    <span class="sr-only">Team recipe</span>
+                    <select id="chat-workflow" aria-label="Team recipe" title="Optional cast for this message">
+                      <option value="">Off (stock path)</option>
                     </select>
                   </label>
                   <details class="composer-more" id="composer-more">
@@ -205,6 +206,7 @@
                   </button>
                 </div>
               </div>
+              <p class="composer-cast-strip" id="composer-cast-strip" hidden></p>
             </div>
             <p class="safety-state" id="safety-state" role="status">Ready</p>
             <p id="isolation-note" class="sr-only">Safety state</p>
@@ -280,7 +282,7 @@
       <header class="top">
         <div class="top-copy">
           <h2>Settings</h2>
-          <p class="muted" id="settings-subtitle">Agents, pipeline, personas, workflows, workspace</p>
+          <p class="muted" id="settings-subtitle">Agents, pipeline, personas, team recipes, workspace</p>
         </div>
         <div class="actions">
           <button id="btn-settings-save" class="primary" type="button">Save changes</button>
@@ -373,9 +375,8 @@
           <div class="settings-card">
             <h3>Personas</h3>
             <p class="section-desc">
-              Build your cast: a named specialist over a connected CLI (Grok, Codex, …).
-              System prompts are personality only — isolation, RO seats, and Apply still gate safety.
-              Then compose them under <strong>Workflows</strong> and pick a recipe in chat.
+              Named specialists over a CLI. Personality only — isolation and Apply still gate safety.
+              Use them in <strong>Team recipes</strong>, then pick a recipe in chat.
             </p>
             <div id="personas-list" class="personas-list"></div>
             <button type="button" class="secondary" id="btn-persona-add">Add persona</button>
@@ -384,14 +385,15 @@
 
         <section class="settings-section" data-section="workflows" id="sec-workflows" hidden>
           <div class="settings-card">
-            <h3>Workflows</h3>
+            <h3>Team recipes</h3>
             <p class="section-desc">
-              Ordered recipes: who acts, what job (edit / review / plan…), optional pause for you.
-              In chat: set mode to <strong>Workflow</strong> (or pick a recipe) and Send.
-              Writes stay isolated until Apply; multi-reviewer steps review concrete patches.
+              Optional cast for <em>one message</em>. Read-only recipes answer or plan;
+              code-changing recipes stay isolated, require concrete review, then you Apply.
+              Start from a template — everyday chat can stay on Auto without a recipe.
             </p>
+            <div class="recipe-template-bar" id="recipe-template-bar"></div>
             <div id="workflows-list" class="workflows-list"></div>
-            <button type="button" class="secondary" id="btn-workflow-add">Add workflow</button>
+            <button type="button" class="ghost" id="btn-workflow-add">Blank recipe (advanced)</button>
           </div>
         </section>
 

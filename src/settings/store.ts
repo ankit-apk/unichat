@@ -18,6 +18,7 @@ import { applyConfigDefaultsToLaunch } from "../agents/models.js";
 import {
   defaultExamplePersonas,
   defaultExampleWorkflows,
+  workflowSafetyError,
 } from "../orchestrator/personas.js";
 
 const SETTINGS_FILE = "settings.json";
@@ -162,6 +163,10 @@ export function loadSettings(dataRoot: string): AppSettings {
 }
 
 export function saveSettings(dataRoot: string, settings: AppSettings): AppSettings {
+  for (const workflow of settings.workflows ?? []) {
+    const safetyError = workflowSafetyError(workflow);
+    if (safetyError) throw new Error(safetyError);
+  }
   mkdirSync(dataRoot, { recursive: true });
   const next: AppSettings = {
     ...settings,

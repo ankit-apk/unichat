@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { parseReviewFromText, evaluateGates, needsRevision } from "./gates.js";
+import {
+  aggregateReviews,
+  parseReviewFromText,
+  evaluateGates,
+  needsRevision,
+} from "./gates.js";
 
 describe("gates", () => {
   it("parses fenced JSON review", () => {
@@ -64,5 +69,62 @@ describe("gates", () => {
       finalVerify: true,
     });
     expect(pass.ok).toBe(true);
+  });
+
+  it("aggregates reviews without letting later approval erase blockers", () => {
+    const aggregate = aggregateReviews(
+      [
+        {
+          status: "needs_attention",
+          summary: "Found a crash",
+          findings: [{ severity: "high", message: "Null dereference" }],
+          reviewedTreeId: "tree1",
+          rawText: "first",
+        },
+        {
+          status: "aligned",
+          summary: "Looks good",
+          findings: [],
+          reviewedTreeId: "tree1",
+          rawText: "second",
+        },
+      ],
+      "tree1",
+    );
+
+    expect(aggregate.status).toBe("needs_attention");
+    expect(aggregate.findings).toContainEqual({
+      severity: "high",
+      message: "Null dereference",
+    });
+    expect(aggregate.reviewedTreeId).toBe("tree1");
+  });
+
+  it("blocks an aggregate when any review targets another tree", () => {
+    const aggregate = aggregateReviews(
+      [
+        {
+          status: "aligned",
+          summary: "Reviewed stale tree",
+          findings: [],
+          reviewedTreeId: "tree0",
+          rawText: "stale",
+        },
+        {
+          status: "aligned",
+          summary: "Reviewed current tree",
+          findings: [],
+          reviewedTreeId: "tree1",
+          rawText: "current",
+        },
+      ],
+      "tree1",
+    );
+
+    expect(aggregate.status).toBe("blocked");
+    expect(aggregate.reviewedTreeId).toBeUndefined();
+    expect(
+      aggregate.findings.some((finding) => finding.severity === "blocking"),
+    ).toBe(true);
   });
 });
