@@ -165,6 +165,21 @@ export function defaultExamplePersonas(agents: AgentProfile[]): Persona[] {
   return out;
 }
 
+/** Human labels for workflow step jobs (UI). */
+export const WORKFLOW_JOB_LABELS: Record<string, string> = {
+  ask: "Ask (read-only)",
+  plan: "Plan + tickets",
+  review_plan: "Review plan",
+  edit: "Edit in isolation",
+  review: "Review concrete patch",
+  implement: "Implement ticket",
+  custom: "Custom",
+};
+
+export function workflowJobLabel(job: string): string {
+  return WORKFLOW_JOB_LABELS[job] || job.replace(/_/g, " ");
+}
+
 export function defaultExampleWorkflow(): Workflow {
   const now = new Date().toISOString();
   return {
@@ -210,4 +225,102 @@ export function defaultExampleWorkflow(): Workflow {
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/**
+ * Dual-reviewer cast: editor + two independent concrete reviewers.
+ * Requires David + Lucy + Drake seed personas.
+ */
+export function defaultDualReviewWorkflow(): Workflow {
+  const now = new Date().toISOString();
+  return {
+    id: "wf_dual_review",
+    name: "Edit → Dual review",
+    description:
+      "David implements in isolation; Lucy then Drake review the concrete patch (pause after first review).",
+    steps: [
+      {
+        id: "s1",
+        personaId: "persona_david",
+        agentId: "grok",
+        job: "edit",
+        label: "Implement",
+        instructions: "Implement the user request with a focused, reviewable diff.",
+      },
+      {
+        id: "s2",
+        personaId: "persona_lucy",
+        agentId: "codex",
+        job: "review",
+        label: "Strict code review",
+        instructions:
+          "Review concrete isolation tree + patch. Focus on bugs, security, tests.",
+        awaitApproval: true,
+      },
+      {
+        id: "s3",
+        personaId: "persona_drake",
+        agentId: "codex",
+        job: "review",
+        label: "Second review",
+        instructions:
+          "Independent second pass on the same concrete patch. Call out residual risk and ship readiness.",
+      },
+    ],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Seed workflows when personas include the example cast. */
+export function defaultExampleWorkflows(personas: Persona[]): Workflow[] {
+  const ids = new Set(personas.map((p) => p.id));
+  const out: Workflow[] = [];
+  if (
+    ids.has("persona_david") &&
+    ids.has("persona_lucy") &&
+    ids.has("persona_luke") &&
+    ids.has("persona_drake")
+  ) {
+    out.push(defaultExampleWorkflow());
+  }
+  if (
+    ids.has("persona_david") &&
+    ids.has("persona_lucy") &&
+    ids.has("persona_drake")
+  ) {
+    out.push(defaultDualReviewWorkflow());
+  }
+  // Minimal: any two personas → one simple edit→review if no full cast
+  if (!out.length && personas.length >= 2) {
+    const editor =
+      personas.find((p) => p.access !== "read-only") || personas[0]!;
+    const reviewer =
+      personas.find((p) => p.id !== editor.id) || personas[1]!;
+    const now = new Date().toISOString();
+    out.push({
+      id: "wf_simple_edit_review",
+      name: `${editor.name} → ${reviewer.name}`,
+      description: "Edit in isolation, then concrete review.",
+      steps: [
+        {
+          id: "s1",
+          personaId: editor.id,
+          agentId: editor.agentId,
+          job: "edit",
+          label: "Edit",
+        },
+        {
+          id: "s2",
+          personaId: reviewer.id,
+          agentId: reviewer.agentId,
+          job: "review",
+          label: "Review",
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  return out;
 }

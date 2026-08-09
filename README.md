@@ -107,14 +107,22 @@ Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 
 | Mode | Behavior |
 |------|----------|
-| **Auto** | Infer Ask vs Change (etc.) from the prompt |
+| **Auto** | Infer Ask vs Execute (etc.) from the prompt |
 | **Ask** | Read-only Q&A; no patches |
-| **Change** | Full edit → test → review → gates → apply path (optional skip second-agent review via settings) |
 | **Plan** | Read-only structured plan (goals, risks, steps, tickets); optional second-agent RO critique |
-| **Implement** | Execute queued tickets from a stored plan (not an ambient default mode) |
-| **Workflow** | User-defined multi-persona steps (plan / review / edit…) with structured handoff + stock gates |
+| **Tickets** | Refine the work board (when tickets exist) |
+| **Execute** | Full edit → test → review → gates → apply path (optional skip second-agent review via settings) |
+| **Workflow** | User-defined multi-persona recipes with structured handoff + stock gates |
 
-Legacy aliases: `full` → change; `fast` → change with skip-review.
+Legacy aliases: `change` / `implement` / `full` / `fast` → execute (fast skips second-harness review).
+
+## Personas + workflows (cast)
+
+1. **Settings → Personas** — create named cast members (prompt + backing CLI + RO/RW hint).  
+2. **Settings → Workflows** — chain personas into ordered steps (job = ask/plan/edit/review/…). Optional **pause for me** between steps.  
+3. **Chat** — set mode to **Workflow**, pick a recipe, Send. Dirty settings auto-save before the run.
+
+Example seed cast: David (edit) · Lucy (review) · Luke (plan) · Drake (plan review), plus an **Edit → Dual review** recipe. Writes stay isolated until **Apply**.
 
 ## Safety model
 

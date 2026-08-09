@@ -42,6 +42,18 @@ export function contextualModeOptions(input: {
   };
 }
 
+/**
+ * Workflow recipe picker visibility (composer).
+ * Empty "Default pipeline" value is not a recipe — hide unless Workflow mode.
+ */
+export function workflowControlVisible(
+  mode: string | undefined | null,
+  recipeId: string | null | undefined,
+): boolean {
+  const m = normalizeUiMode(mode);
+  return m === "workflow" || Boolean(recipeId);
+}
+
 export type SafetyKind =
   | "ready"
   | "read_only"

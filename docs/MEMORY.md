@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-09** (chat-first UI IA: composer modes, breadcrumb, safety state — D033)
+Last updated: **2026-08-09** (personas + workflows cast product: chat activation, dual-review seed, await pause, dirty-settings auto-save)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 

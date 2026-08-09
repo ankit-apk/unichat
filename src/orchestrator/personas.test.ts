@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   defaultExamplePersonas,
   defaultExampleWorkflow,
+  defaultExampleWorkflows,
+  defaultDualReviewWorkflow,
+  workflowJobLabel,
   roleForStep,
   wrapWithPersona,
   personaToAgentConfig,
@@ -41,6 +44,17 @@ describe("personas", () => {
     expect(wf.steps.length).toBe(4);
     expect(wf.steps[0]!.job).toBe("edit");
     expect(wf.steps[1]!.job).toBe("review");
+    const dual = defaultDualReviewWorkflow();
+    expect(dual.steps.length).toBe(3);
+    expect(dual.steps[1]!.awaitApproval).toBe(true);
+    const pack = defaultExampleWorkflows(personas);
+    expect(pack.length).toBeGreaterThanOrEqual(2);
+    expect(pack.some((w) => w.id === "wf_dual_review")).toBe(true);
+  });
+
+  it("labels jobs for UI", () => {
+    expect(workflowJobLabel("review")).toContain("Review");
+    expect(workflowJobLabel("edit")).toContain("Edit");
   });
 
   it("wraps prompts with persona system text", () => {

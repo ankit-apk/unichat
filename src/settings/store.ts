@@ -17,7 +17,7 @@ import { defaultAgents } from "../acp/registry.js";
 import { applyConfigDefaultsToLaunch } from "../agents/models.js";
 import {
   defaultExamplePersonas,
-  defaultExampleWorkflow,
+  defaultExampleWorkflows,
 } from "../orchestrator/personas.js";
 
 const SETTINGS_FILE = "settings.json";
@@ -53,8 +53,7 @@ export function defaultSettings(): AppSettings {
     // keep reviewer-focused; still allow listing as primary if user insists later
   }
   const personas = defaultExamplePersonas(agents);
-  const workflows =
-    personas.length >= 2 ? [defaultExampleWorkflow()] : [];
+  const workflows = defaultExampleWorkflows(personas);
   return {
     pipeline: {
       editorAgentId: "grok",
@@ -133,8 +132,8 @@ function mergeBuiltin(saved: AppSettings): AppSettings {
   // First-run seed when upgrading old settings.json without personas
   if (!personas.length && !saved?.personas) {
     personas = defaultExamplePersonas(agents);
-    if (personas.length >= 2 && !workflows.length) {
-      workflows = [defaultExampleWorkflow()];
+    if (!workflows.length) {
+      workflows = defaultExampleWorkflows(personas);
     }
   }
   return {

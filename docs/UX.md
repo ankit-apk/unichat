@@ -46,6 +46,34 @@ Ask → Plan → Approve → Execute (per ticket) → Review diff → Apply
 
 Ticket board states remain: **queued · in_progress · review · done · blocked** (empty columns hide dynamically).
 
+## Personas + workflows (cast model)
+
+UniChat is a **chat-first control plane** for a reusable cast — not always-on room bots.
+
+| Layer | Where | What |
+|-------|--------|------|
+| **Agent (CLI)** | Settings → Agents | Grok / Codex / other ACP profiles on PATH |
+| **Persona** | Settings → Personas | Named cast member: system prompt + default CLI + RO/RW *hint* |
+| **Workflow** | Settings → Workflows | Ordered recipe: persona × job × optional human pause |
+| **Activation** | Composer | Mode **Workflow** + recipe select, or pick recipe (forces workflow mode) |
+
+### Jobs per step
+
+`ask` · `plan` · `review_plan` · `edit` · `review` · `implement` · `custom`
+
+- **edit / implement / custom** → isolation write seat (unless persona is RO)  
+- **ask / plan / review / review_plan** → read-only seat + concrete review when job is `review`  
+- **awaitApproval** → pause after the step; user continues from the run card  
+
+### Chat activation
+
+1. Build personas and at least one workflow; **Save** (or Send auto-saves dirty settings).  
+2. Composer → **Workflow** → choose recipe (picker hidden in Auto unless a recipe is selected).  
+3. Send message — orchestrator runs steps with structured handoff; stock gates still apply before Apply.  
+4. Empty state offers **Run workflow: …** when recipes exist, or deep-links to Settings to build a cast.
+
+Safety remains isolation + concrete review + journaled apply. Persona prompts are **not** a security boundary.
+
 ## Project concepts
 
 | Concept | Where |

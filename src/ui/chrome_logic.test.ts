@@ -6,6 +6,7 @@ import {
   safetyStateLabel,
   selectiveApplyAllowed,
   updateDiffSelectedCount,
+  workflowControlVisible,
 } from "./chrome_logic.js";
 
 describe("normalizeUiMode", () => {
@@ -38,6 +39,20 @@ describe("contextualModeOptions", () => {
     expect(
       contextualModeOptions({ ticketCount: 0, workflowCount: 1 }),
     ).toEqual({ tickets: false, workflow: true });
+  });
+});
+
+describe("workflowControlVisible", () => {
+  it("hides for Auto with empty Default pipeline", () => {
+    expect(workflowControlVisible("auto", "")).toBe(false);
+    expect(workflowControlVisible("auto", null)).toBe(false);
+  });
+  it("shows in Workflow mode even without a recipe id", () => {
+    expect(workflowControlVisible("workflow", "")).toBe(true);
+  });
+  it("shows when a recipe is selected in any mode", () => {
+    expect(workflowControlVisible("auto", "wf-1")).toBe(true);
+    expect(workflowControlVisible("execute", "wf-1")).toBe(true);
   });
 });
 
