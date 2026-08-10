@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-09** (D034 Team recipes complete: safety + multi-review + templates + cast strip + vertical editor + run-card timeline)
+Last updated: **2026-08-10** (D035 workflow-first facade + Agent Operating Envelope; fail-closed review JSON)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 
@@ -65,7 +65,7 @@ Codex ACP: pinned package entry from `node_modules`.
 - Harden sandbox further; optional three-way merge
 - Phase 10: broader registry / parallel runs (**separate isolations only**)
 - Full unified ControlPlan executor (vocabulary landed; stock + workflow still separate entrypoints)
-- Team Recipe UX follow-up: UI-only rename, template-first creation, composer cast strip, run-card cast timeline, progressive persona/step editor
+- D035 follow-up: live-read-only Q&A seat, sticky envelope receipts, conversation memory store, round-table multi-group (design later)
 - 1.0: freeze safety contracts + months of eval
 
 Strategy detail: [STRATEGY.md](STRATEGY.md). Pipeline checkpoints: [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md). Stabilization: [STABILIZATION.md](STABILIZATION.md).

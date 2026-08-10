@@ -268,6 +268,12 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
     final rootBg = theme['root']?.backgroundColor ??
         (isDark ? const Color(0xFF282C34) : const Color(0xFFF8F8F8));
 
+    // HighlightView requires a non-null language; bare fences / multi-line
+    // blocks without a tag must not crash the transcript.
+    final highlightLang = (language == null || language.isEmpty)
+        ? 'plaintext'
+        : language;
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: ColoredBox(
@@ -276,7 +282,7 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
           scrollDirection: Axis.horizontal,
           child: HighlightView(
             source,
-            language: language,
+            language: highlightLang,
             theme: theme,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             textStyle: GoogleFonts.robotoMono(

@@ -38,7 +38,13 @@ import {
   registerActiveRun,
   unregisterActiveRun,
 } from "./run_control.js";
-import { parsePlanFromText, planPrompt, planReviewPrompt } from "./plan.js";
+import {
+  parsePlanFromText,
+  planPrompt,
+  planReviewPrompt,
+  planReviewTaskBody,
+  planTaskBody,
+} from "./plan.js";
 import {
   aggregateReviews,
   parseReviewFromText,
@@ -156,7 +162,10 @@ export function mergePlanAfterReview(
   reviewedTreeId: string,
 ): ConversationPlan {
   const now = new Date().toISOString();
-  const parsedReview = parseReviewFromText(reviewText, reviewedTreeId);
+  // Plan review JSON has no isolation tree binding — do not fail closed on tree id.
+  const parsedReview = parseReviewFromText(reviewText, reviewedTreeId, {
+    requireTreeBinding: false,
+  });
   const reparsed = parsePlanFromText(reviewText);
   const explicitTickets = extractExplicitTicketsJson(reviewText);
   const base =
@@ -517,6 +526,29 @@ export async function executeWorkflowRun(
         },
       );
 
+      let reviewTreeId = run.resultTreeId;
+      let reviewPatchSummary: string | undefined;
+      if (step.job === "review") {
+        try {
+          const policy = loadPolicy(iso.isolationPath);
+          const bundle = await buildPatchBundle({
+            baseline: iso.baseline,
+            isolationPath: iso.isolationPath,
+            policy,
+            blobStore: iso.blobStore,
+            runId: run.id,
+            roundId: i + 1,
+          });
+          reviewTreeId = bundle.resultTreeId;
+          run.resultTreeId = bundle.resultTreeId;
+          changeCount = bundle.entries.length;
+          reviewPatchSummary = summarizeBundle(bundle);
+          opts.store.updateRun(run);
+        } catch {
+          /* still prompt; parser will fail closed without tree binding */
+        }
+      }
+
       const body = buildStepBody(step, opts.prompt, {
         lastText,
         lastReviewSummary,
@@ -526,8 +558,12 @@ export async function executeWorkflowRun(
         stepOutputs,
         stepIndex: i,
         sessionContinuing: !forceNew,
+        resultTreeId: reviewTreeId,
+        patchSummary: reviewPatchSummary,
       });
-      const prompt = wrapWithPersona(persona, step, body);
+      const prompt = wrapWithPersona(persona, step, body, {
+        userIntent: opts.prompt,
+      });
 
       const bind = await pool.getOrCreate({
         conversationId: opts.conversationId,
@@ -1233,6 +1269,8 @@ function buildStepBody(
     stepOutputs: StepOutput[];
     stepIndex: number;
     sessionContinuing: boolean;
+    resultTreeId?: string;
+    patchSummary?: string;
   },
 ): string {
   const history =
@@ -1275,9 +1313,10 @@ function buildStepBody(
         `Answer the user (read-only). Do not edit files.\nBaseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${priorBlock}${planBlock}`
       );
     case "plan":
+      // Raw task body only — wrapWithPersona applies a single envelope.
       return (
         handoffHeader +
-        planPrompt(userPrompt) +
+        planTaskBody(userPrompt, ctx.plan) +
         priorBlock +
         review +
         `\nIf prior steps already drafted tickets, refine them rather than ignoring them.`
@@ -1287,16 +1326,31 @@ function buildStepBody(
       const fallback = ctx.lastText || "(no plan text)";
       return (
         handoffHeader +
-        planReviewPrompt(
+        planReviewTaskBody(
           structured !== "(no plan yet)"
             ? structured
             : fallback.slice(0, 12000),
           userPrompt,
+          ctx.plan,
         ) +
         priorBlock +
         `\nIMPORTANT: You are reviewing the plan from the previous step. Address that plan explicitly. If you revise tickets, return the full updated tickets array in JSON.`
       );
     }
+    case "review":
+      return (
+        handoffHeader +
+        `Review the CONCRETE isolation workspace and any recent changes (read-only).\n` +
+        `Change count (patch entries so far): ${ctx.changeCount}\n` +
+        (ctx.resultTreeId
+          ? `result_tree_id (you MUST set reviewed_tree_id to this exact value): ${ctx.resultTreeId}\n`
+          : `result_tree_id: (orchestrator will supply; still emit reviewed_tree_id)\n`) +
+        (ctx.patchSummary
+          ? `Patch summary:\n${ctx.patchSummary.slice(0, 6000)}\n`
+          : "") +
+        `Respond with review.v1 JSON (status, decision, iterate, feedback_for_editor, summary, reviewed_tree_id, findings).\n` +
+        `User intent:\n${userPrompt}${priorBlock}${planBlock}`
+      );
     case "edit":
     case "custom":
       return (
@@ -1309,14 +1363,6 @@ function buildStepBody(
         handoffHeader +
         `Implement the next queued ticket from the plan if present; otherwise implement the user request.\n` +
         `Isolation only. Baseline: ${ctx.baselineId}\n\nUser:\n${userPrompt}${priorBlock}${planBlock}`
-      );
-    case "review":
-      return (
-        handoffHeader +
-        `Review the CONCRETE isolation workspace and any recent changes (read-only).\n` +
-        `Change count (patch entries so far): ${ctx.changeCount}\n` +
-        `Respond with JSON status (aligned|needs_attention|blocked), summary, findings.\n` +
-        `User intent:\n${userPrompt}${priorBlock}${planBlock}`
       );
     default:
       return handoffHeader + `User:\n${userPrompt}${priorBlock}${planBlock}`;

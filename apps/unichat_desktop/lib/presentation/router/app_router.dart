@@ -24,7 +24,9 @@ final appRouter = GoRouter(
         GoRoute(
           path: 'settings',
           name: 'settings',
-          builder: (context, state) => const SettingsPage(),
+          builder: (context, state) => SettingsPage(
+            initialSection: state.uri.queryParameters['section'],
+          ),
         ),
         GoRoute(
           path: 'tickets',

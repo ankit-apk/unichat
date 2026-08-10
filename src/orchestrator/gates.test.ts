@@ -28,15 +28,39 @@ describe("gates", () => {
     expect(needsRevision(r)).toBe(true);
   });
 
-  it("does not treat 'not aligned' as aligned", () => {
+  it("fails closed on prose-only aligned (no JSON)", () => {
     const r = parseReviewFromText(
-      "This change is not aligned with the requirements.",
+      "Everything looks aligned with the requirements.",
       "tree1",
     );
-    expect(r.status).not.toBe("aligned");
-    expect(r.status === "needs_attention" || r.status === "malformed").toBe(
-      true,
+    expect(r.status).toBe("malformed");
+    expect(r.findings.some((f) => f.severity === "blocking")).toBe(true);
+  });
+
+  it("fails closed when reviewed_tree_id is missing", () => {
+    const r = parseReviewFromText(
+      JSON.stringify({
+        status: "aligned",
+        summary: "fine",
+        findings: [],
+      }),
+      "tree1",
     );
+    expect(r.status).toBe("malformed");
+    expect(r.reviewedTreeId).toBeUndefined();
+  });
+
+  it("does not treat loose status strings as aligned", () => {
+    const r = parseReviewFromText(
+      JSON.stringify({
+        status: "mostly_aligned_with_notes",
+        summary: "ok-ish",
+        reviewed_tree_id: "tree1",
+        findings: [],
+      }),
+      "tree1",
+    );
+    expect(r.status).toBe("malformed");
   });
 
   it("final verify requires stable hash", () => {

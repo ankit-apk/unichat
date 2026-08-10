@@ -13,6 +13,7 @@ class StartRunParams {
     this.title,
     this.mode,
     this.workflowId,
+    this.recipeId,
     this.ticketId,
     this.baselineMode,
     this.testCommand,
@@ -28,6 +29,8 @@ class StartRunParams {
   final String? title;
   final ConversationMode? mode;
   final String? workflowId;
+  /// Workflow-first id: builtin.* or custom Team Recipe id.
+  final String? recipeId;
   final String? ticketId;
   final String? baselineMode;
   final String? testCommand;

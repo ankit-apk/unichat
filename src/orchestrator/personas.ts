@@ -13,6 +13,7 @@ import type {
   WorkflowStepJob,
 } from "../types.js";
 import { profileToAgentConfig } from "../settings/store.js";
+import { wrapProductPrompt } from "./agent_context/index.js";
 
 export function listPersonas(settings: AppSettings): Persona[] {
   return Array.isArray(settings.personas) ? settings.personas : [];
@@ -94,19 +95,23 @@ export function wrapWithPersona(
   persona: Persona,
   step: WorkflowStep,
   body: string,
+  opts?: { userIntent?: string },
 ): string {
   const jobLabel = step.label || step.job.replace(/_/g, " ");
   const extra = step.instructions?.trim()
     ? `\nStep instructions:\n${step.instructions.trim()}\n`
     : "";
-  return (
-    `[PERSONA: ${persona.name}]\n` +
-    `${persona.systemPrompt.trim()}\n\n` +
-    `---\n` +
+  const taskBody =
     `Your job for this step: ${jobLabel} (${step.job}).\n` +
     extra +
-    `\n${body}`
-  );
+    `\n${body}`;
+  return wrapProductPrompt({
+    mode: "workflow",
+    job: step.job,
+    userIntent: opts?.userIntent || "",
+    taskBody,
+    personaStyle: `[PERSONA: ${persona.name}]\n${persona.systemPrompt.trim()}`,
+  });
 }
 
 export function newId(prefix: string): string {

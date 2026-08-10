@@ -10,6 +10,7 @@ import {
   type TicketMutationPolicy,
 } from "./modes.js";
 import type { ConversationMode } from "../types.js";
+import { wrapProductPrompt } from "./agent_context/index.js";
 
 /**
  * Parse a plan-mode agent reply into structured goals/steps/tickets.
@@ -215,7 +216,8 @@ export function markTicket(
   };
 }
 
-export function planPrompt(
+/** Raw plan task (no envelope) — for workflow composition that wraps once. */
+export function planTaskBody(
   user: string,
   plan?: ConversationPlan | null,
 ): string {
@@ -230,24 +232,7 @@ ${board}
 
 Respond with:
 1) Clear prose plan for the user (goals, approach, risks) — write this for a human first.
-2) A JSON object (fenced code block preferred):
-{
-  "goals": ["..."],
-  "risks": ["..."],
-  "steps": ["high-level step"],
-  "open_questions": ["..."],
-  "tickets": [
-    {
-      "id": "t1",
-      "title": "Short title",
-      "description": "What to implement + acceptance criteria",
-      "status": "queued",
-      "depends_on": [],
-      "yields": "What this ticket delivers"
-    }
-  ],
-  "ticket_ops": []
-}
+2) A JSON object (fenced code block preferred) matching plan.v1 (see output contract).
 
 Tickets should be small, ordered **implementation** units for Execute mode (one ticket per run).
 Prefer work that changes code/files. Do NOT create separate "verify" / "review" tickets — UniChat runs tests + second-agent review + gates after Execute.
@@ -255,7 +240,19 @@ Use depends_on for ordering. yields = short user-facing deliverable.
 The board becomes draft until the human Approves.`;
 }
 
-export function planReviewPrompt(
+export function planPrompt(
+  user: string,
+  plan?: ConversationPlan | null,
+): string {
+  return wrapProductPrompt({
+    mode: "plan",
+    userIntent: user,
+    taskBody: planTaskBody(user, plan),
+  });
+}
+
+/** Raw plan-review task (no envelope). */
+export function planReviewTaskBody(
   planText: string,
   user: string,
   plan?: ConversationPlan | null,
@@ -275,22 +272,22 @@ Your job:
 1) Critique structure, risks, ticket split, missing acceptance criteria, dependencies.
 2) If tickets should change, return an UPDATED full ticket list (not only comments).
 
-Respond with JSON (fenced block preferred):
-{
-  "status": "aligned" | "needs_attention",
-  "summary": "short verdict",
-  "findings": [{ "severity": "high"|"medium"|"low", "message": "..." }],
-  "goals": ["...optional updated goals..."],
-  "risks": ["...optional updated risks..."],
-  "tickets": [
-    { "id": "t1", "title": "...", "description": "...", "status": "queued", "depends_on": [], "yields": "..." }
-  ],
-  "ticket_ops": [],
-  "suggested_ticket_fixes": ["..."]
-}
-
 If status is "aligned" and tickets need no change, you may omit "tickets" or repeat them unchanged.
 If you change scope, ALWAYS include the full updated "tickets" array.`;
+}
+
+export function planReviewPrompt(
+  planText: string,
+  user: string,
+  plan?: ConversationPlan | null,
+): string {
+  return wrapProductPrompt({
+    mode: "plan",
+    job: "review_plan",
+    userIntent: user,
+    taskBody: planReviewTaskBody(planText, user, plan),
+    planSlice: planText.slice(0, 8000),
+  });
 }
 
 export function ticketsModePrompt(
@@ -298,7 +295,7 @@ export function ticketsModePrompt(
   plan: ConversationPlan | null,
 ): string {
   const board = ticketBoardPromptBlock(plan, "board_edit");
-  return `You are in TICKETS MODE. READ-ONLY for project files — you edit the **ticket board** only via JSON.
+  const taskBody = `You are in TICKETS MODE. READ-ONLY for project files — you edit the **ticket board** only via JSON.
 
 User request:
 ${user}
@@ -308,6 +305,11 @@ ${board}
 Refine tickets: acceptance criteria, splits, deps, priorities, blocked reasons.
 Respond with prose for the user + JSON ticket_ops and/or full tickets array.
 Do not implement code. Do not mark tickets done unless the user explicitly says work is already applied.`;
+  return wrapProductPrompt({
+    mode: "tickets",
+    userIntent: user,
+    taskBody,
+  });
 }
 
 export function askPromptWithBoard(
@@ -316,7 +318,7 @@ export function askPromptWithBoard(
   plan?: ConversationPlan | null,
 ): string {
   const board = ticketBoardPromptBlock(plan ?? null, "propose_only");
-  return `You are in ASK MODE (read-only Q&A). Do NOT edit project files.
+  const taskBody = `You are in ASK MODE (read-only Q&A). Do NOT edit project files.
 Baseline: ${baselineId}
 
 User:
@@ -325,10 +327,15 @@ ${user}
 ${board}
 
 Answer thoroughly from the codebase. If the user would benefit from work items, you may suggest tickets via ticket_ops / tickets JSON (draft only — human must approve plan before Execute).`;
+  return wrapProductPrompt({
+    mode: "ask",
+    userIntent: user,
+    taskBody,
+  });
 }
 
 export function askReviewPrompt(answer: string, user: string): string {
-  return `You are the SECOND HARNESS reviewing an ASK answer (read-only).
+  const taskBody = `You are the SECOND HARNESS reviewing an ASK answer (read-only).
 
 User question:
 ${user}
@@ -344,10 +351,17 @@ Critique correctness, missing caveats, and risky advice. Respond with JSON:
   "ticket_ops": []
 }
 Optional ticket suggestions only — do not claim files were changed.`;
+  return wrapProductPrompt({
+    mode: "ask",
+    job: "review_plan",
+    userIntent: user,
+    taskBody,
+    referenceBlocks: [{ label: "primary_answer", body: answer }],
+  });
 }
 
 export function clarifyPrompt(user: string, mode: string): string {
-  return `You are in CLARIFY mode (read-only). The user request may be ambiguous.
+  const taskBody = `You are in CLARIFY mode (read-only). The user request may be ambiguous.
 
 Mode context: ${mode}
 User request:
@@ -356,6 +370,13 @@ ${user}
 If scope, acceptance criteria, target files, or success metrics are unclear, ask up to 5 short clarifying questions.
 Do NOT invent product decisions. Do NOT edit files.
 Prefer a numbered list of questions. If already clear enough to proceed, say so and restate the assumed scope in 2–3 bullets.`;
+  return wrapProductPrompt({
+    mode: mode || "auto",
+    userIntent: user,
+    taskBody,
+    seat: "read_only_answer",
+    contract: "answer.v1",
+  });
 }
 
 export function implementTicketPrompt(
@@ -364,7 +385,7 @@ export function implementTicketPrompt(
   plan: ConversationPlan,
 ): string {
   const board = ticketBoardPromptBlock(plan, "execute_active");
-  return `You are in EXECUTE MODE — implement ONE ticket from the approved board. Stay within the isolation cwd.
+  const taskBody = `You are in EXECUTE MODE — implement ONE ticket from the approved board. Stay within the isolation cwd.
 
 Overall goals:
 ${plan.goals.map((g) => `- ${g}`).join("\n")}
@@ -381,6 +402,13 @@ ${board}
 
 Implement ONLY the active ticket. Do not start other tickets.
 When done, summarize what you changed. You may emit ticket_ops set_status on the active ticket (e.g. review) — UniChat also updates the board after gates/apply.`;
+  return wrapProductPrompt({
+    mode: "execute",
+    job: "implement",
+    userIntent: user,
+    taskBody,
+    activeTicketLine: `${ticket.id}: ${ticket.title}`,
+  });
 }
 
 /** Append shared board block to any freeform execute / primary prompt. */

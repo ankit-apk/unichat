@@ -13,5 +13,19 @@
 	<!-- User-selected folders via file_picker / drag-drop (Phase A project UX). -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!--
+	  Keychain Sharing (keychain-access-groups) is required for flutter_secure_storage
+	  under App Sandbox, but needs a real development team / signing certificate.
+	  This machine uses ad-hoc signing (CODE_SIGN_IDENTITY="-"), so we omit it.
+	  SecureTokenStore fails open to SharedPreferences when Keychain returns -34018.
+	  When distributing with a signed identity, add:
+
+	  <key>keychain-access-groups</key>
+	  <array>
+	    <string>$(AppIdentifierPrefix)com.unichat.unichatDesktop</string>
+	  </array>
+	-->
 </dict>
 </plist>
+
+

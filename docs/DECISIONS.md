@@ -347,3 +347,17 @@ The initial template set is: Careful change (`edit → review`), Plan and critiq
 **Why:** Super-style permanent mode chrome and a fake file tree competed with the chat-first contract in DESIGN.md §11.7 and D031. Progressive disclosure keeps every mode reachable without an orchestration dashboard as the default mental model.
 
 **Status:** Accepted. Spec: [UX.md](./UX.md), [DESIGN.md §11.7](./DESIGN.md#117-chat-first-ux-contract).
+
+---
+
+## D035 — Workflow-first facade + Agent Operating Envelope
+
+**Decision:** Primary composer control is a **Workflow** (recipe) picker, not Ask/Plan/Execute modes. Ship built-ins that map to proven stock routes: Smart (`auto`), Quick Q&A (`ask`), Plan a change (`plan`), Ship carefully (`execute` with **forced** concrete review and **manual Apply**). Custom Team Recipes appear under Advanced. Modes remain internal API/engine values for compatibility.
+
+Every product agent turn receives an **Agent Operating Envelope** (compiled app-owned identity + seat + exactly one output contract + situation), composed in Node (`src/orchestrator/agent_context/`). Prose-only review “aligned” is fail-closed. Flutter/web only render the picker and pass `recipeId`; they do not own safety policy.
+
+**Why:** Mode vocabulary was hand-holding. Users want “pick how agents work, then chat.” Built-in facade reuses stock runners (parity) while mutators cannot inherit skip-review/auto-apply. Envelope reduces cold-start agent confusion without dumping docs or inventing APIs.
+
+**Out of scope (later):** Full ControlPlan unification, live-read-only (no isolation) Q&A, round-table multi-group buses, sticky delta receipts, conversation memory store.
+
+**Status:** Accepted (partial ship). Spec: [UX.md](./UX.md), `src/orchestrator/builtin_recipes.ts`, `src/orchestrator/agent_context/`.

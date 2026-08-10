@@ -14,6 +14,8 @@ let currentDiff = null;
 let selectedDiffPath = null;
 let currentPlan = null;
 let chatMode = "auto";
+/** Workflow-first selection: builtin.* or custom workflow id. */
+let chatRecipeId = "builtin.smart";
 /** @type {"draft"|"approved"|"changes_requested"|null} */
 let planApprovalStatus = null;
 let planRunIds = new Set();
@@ -491,7 +493,7 @@ function setEmptyTimeline(root) {
   const wfs = appSettings?.workflows || [];
   const hasCast = (appSettings?.personas || []).length > 0;
   const recipeChip = wfs.length
-    ? `<button type="button" class="empty-suggestion" data-mode="workflow" data-workflow="${escapeHtml(wfs[0].id)}" data-suggestion="">Team recipe: ${escapeHtml(wfs[0].name)}</button>`
+    ? `<button type="button" class="empty-suggestion" data-recipe="${escapeHtml(wfs[0].id)}" data-suggestion="">Workflow: ${escapeHtml(wfs[0].name)}</button>`
     : `<button type="button" class="empty-suggestion" data-open-settings="workflows">Add a team recipe</button>`;
   const castChip = hasCast
     ? ""
@@ -500,12 +502,12 @@ function setEmptyTimeline(root) {
     <div class="timeline-empty">
       <div class="empty-icon">✦</div>
       <h3>Start a chat</h3>
-      <p>Auto routes for you. Optional <strong>Team recipes</strong> cast agents for one message (Settings → Personas → Team recipes). Code stays isolated until Apply.</p>
+      <p>Pick a <strong>workflow</strong>, type a message, send. Code-changing recipes stay isolated until you Apply.</p>
       <div class="empty-suggestions">
-        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Explain how this project is structured">Explain codebase</button>
-        <button type="button" class="empty-suggestion" data-mode="plan" data-suggestion="Make a plan for ">Create a plan</button>
-        <button type="button" class="empty-suggestion" data-mode="execute" data-suggestion="">Execute next ticket</button>
-        <button type="button" class="empty-suggestion" data-mode="ask" data-suggestion="Investigate a bug in ">Investigate a bug</button>
+        <button type="button" class="empty-suggestion" data-recipe="builtin.quick_qa" data-suggestion="Explain how this project is structured">Quick Q&amp;A</button>
+        <button type="button" class="empty-suggestion" data-recipe="builtin.plan_change" data-suggestion="Make a plan for ">Plan a change</button>
+        <button type="button" class="empty-suggestion" data-recipe="builtin.ship_carefully" data-suggestion="">Ship carefully</button>
+        <button type="button" class="empty-suggestion" data-recipe="builtin.smart" data-suggestion="Investigate a bug in ">Smart</button>
         ${recipeChip}
         ${castChip}
       </div>
@@ -522,25 +524,31 @@ function setEmptyTimeline(root) {
     button.addEventListener("click", () => {
       const mode = button.dataset.mode;
       const wfId = button.dataset.workflow;
-      if (mode) {
+      const recipe = button.dataset.recipe || wfId;
+      if (recipe) {
+        chatRecipeId = recipe;
+        if ($("chat-recipe")) $("chat-recipe").value = recipe;
+        syncModeFromRecipe(recipe);
+        updateComposerChrome(chatMode);
+        syncSessionTabs(chatMode);
+      } else if (mode) {
         chatMode = normalizeMode(mode);
+        chatRecipeId = recipeIdFromMode(chatMode, wfId);
         if ($("chat-mode")) $("chat-mode").value = chatMode;
-        if (mode === "workflow" && wfId && $("chat-workflow")) {
-          // Ensure Workflow option is visible and recipe selected
-          const opt = $("mode-opt-workflow");
-          if (opt) opt.hidden = false;
-          $("chat-mode").value = "workflow";
-          $("chat-workflow").value = wfId;
-          updateComposerChrome("workflow");
-        }
+        if ($("chat-recipe")) $("chat-recipe").value = chatRecipeId;
+        syncModeFromRecipe(chatRecipeId);
+        updateComposerChrome(chatMode);
         syncSessionTabs(chatMode);
       }
-      if (mode === "execute" && currentPlan?.tickets?.length) {
+      if (
+        (recipe === "builtin.ship_carefully" || mode === "execute") &&
+        currentPlan?.tickets?.length
+      ) {
         $("prompt").value = "Execute the next queued ticket from the board.";
-        sendPrompt({ mode: "execute" });
+        sendPrompt({ recipeId: "builtin.ship_carefully" });
         return;
       }
-      if (mode === "workflow" && wfId) {
+      if (recipe && !String(recipe).startsWith("builtin.")) {
         $("prompt").value =
           button.dataset.suggestion ||
           "Run this team recipe on the active project.";
@@ -1554,38 +1562,97 @@ function collectWorkflowsFromForm() {
 }
 
 function fillWorkflowSelect() {
+  // Populate unified recipe picker (built-ins + custom Team Recipes).
+  fillRecipeSelect();
   const sel = $("chat-workflow");
-  if (!sel) return;
-  const prev = sel.value;
-  const wfs = appSettings?.workflows || [];
-  const emptyLabel =
-    normalizeMode(chatMode) === "workflow"
-      ? "— Choose team recipe —"
-      : "Off (stock path)";
-  sel.innerHTML =
-    `<option value="">${emptyLabel}</option>` +
-    wfs
-      .map(
-        (w) =>
-          `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`,
-      )
-      .join("");
-  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
-  else if (appSettings?.pipeline?.defaultWorkflowId) {
-    const def = appSettings.pipeline.defaultWorkflowId;
-    if ([...sel.options].some((o) => o.value === def)) sel.value = def;
+  if (sel) {
+    const wfs = appSettings?.workflows || [];
+    sel.innerHTML =
+      `<option value="">—</option>` +
+      wfs
+        .map(
+          (w) =>
+            `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`,
+        )
+        .join("");
   }
   updateComposerChrome(chatMode);
   updateComposerCastStrip();
 }
 
+function fillRecipeSelect() {
+  const sel = $("chat-recipe");
+  if (!sel) return;
+  const prev = sel.value || chatRecipeId || "builtin.smart";
+  const wfs = appSettings?.workflows || [];
+  const customOpts = wfs
+    .map(
+      (w) =>
+        `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (custom)</option>`,
+    )
+    .join("");
+  sel.innerHTML =
+    `<option value="builtin.smart">Smart</option>` +
+    `<option value="builtin.quick_qa">Quick Q&A</option>` +
+    `<option value="builtin.plan_change">Plan a change</option>` +
+    `<option value="builtin.ship_carefully">Ship carefully</option>` +
+    (customOpts
+      ? `<optgroup label="Advanced — Team recipes">${customOpts}</optgroup>`
+      : "");
+  if (prev && [...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+    chatRecipeId = prev;
+  } else {
+    sel.value = "builtin.smart";
+    chatRecipeId = "builtin.smart";
+  }
+  syncModeFromRecipe(chatRecipeId);
+}
+
+function syncModeFromRecipe(recipeId) {
+  const id = (recipeId || "").trim();
+  chatRecipeId = id || "builtin.smart";
+  if (id.startsWith("builtin.")) {
+    if ($("chat-workflow")) $("chat-workflow").value = "";
+    const map = {
+      "builtin.smart": "auto",
+      "builtin.quick_qa": "ask",
+      "builtin.plan_change": "plan",
+      "builtin.ship_carefully": "execute",
+    };
+    chatMode = map[id] || "auto";
+  } else if (id) {
+    chatMode = "workflow";
+    if ($("chat-workflow")) $("chat-workflow").value = id;
+  } else {
+    chatMode = "auto";
+  }
+  if ($("chat-mode")) $("chat-mode").value = chatMode;
+}
+
+function recipeIdFromMode(mode, workflowId) {
+  if (workflowId) return workflowId;
+  const m = normalizeMode(mode);
+  if (m === "ask") return "builtin.quick_qa";
+  if (m === "plan") return "builtin.plan_change";
+  if (m === "execute") return "builtin.ship_carefully";
+  if (m === "workflow") return workflowId || "builtin.smart";
+  return "builtin.smart";
+}
+
 function updateComposerCastStrip() {
   const strip = $("composer-cast-strip");
   if (!strip) return;
-  const id = ($("chat-workflow")?.value || "").trim();
-  if (!id) {
-    strip.hidden = true;
-    strip.textContent = "";
+  const id = ($("chat-recipe")?.value || chatRecipeId || "").trim();
+  if (id.startsWith("builtin.") || !id) {
+    const hints = {
+      "builtin.smart": "Smart · auto-routes each message",
+      "builtin.quick_qa": "Quick Q&A · read-only",
+      "builtin.plan_change": "Plan a change · tickets · read-only",
+      "builtin.ship_carefully": "Ship carefully · isolation · review · Apply",
+    };
+    strip.textContent = hints[id] || "";
+    strip.hidden = !strip.textContent;
     return;
   }
   const w = (appSettings?.workflows || []).find((x) => x.id === id);
@@ -1609,29 +1676,26 @@ function normalizeMode(m) {
   return "auto";
 }
 
-/** Contextual mode options + safety line (chat-first chrome). */
+/** Contextual recipe chrome + safety line (workflow-first). */
 function updateComposerChrome(mode) {
   const m = normalizeMode(mode || chatMode || "auto");
-  const ticketCount = currentPlan?.tickets?.length || 0;
-  const workflowCount = (appSettings?.workflows || []).length;
-  const ticketsOpt = $("mode-opt-tickets");
-  const workflowOpt = $("mode-opt-workflow");
-  const showTickets =
-    ticketCount > 0 || m === "tickets" || m === "plan";
-  const showWorkflow = workflowCount > 0 || m === "workflow";
-  if (ticketsOpt) ticketsOpt.hidden = !showTickets;
-  if (workflowOpt) workflowOpt.hidden = !showWorkflow;
-  const wfControl = $("workflow-control");
-  if (wfControl) {
-    // Team recipe picker: Workflow mode or an explicit recipe selected.
-    const recipeOn = Boolean($("chat-workflow")?.value);
-    wfControl.hidden = !(m === "workflow" || recipeOn);
-  }
   updateComposerCastStrip();
   const planWrap = $("opt-plan-review-wrap");
   const askWrap = $("opt-ask-review-wrap");
-  if (planWrap) planWrap.hidden = !(m === "plan" || m === "auto");
-  if (askWrap) askWrap.hidden = !(m === "ask" || m === "auto");
+  if (planWrap)
+    planWrap.hidden = !(
+      m === "plan" ||
+      m === "auto" ||
+      chatRecipeId === "builtin.plan_change" ||
+      chatRecipeId === "builtin.smart"
+    );
+  if (askWrap)
+    askWrap.hidden = !(
+      m === "ask" ||
+      m === "auto" ||
+      chatRecipeId === "builtin.quick_qa" ||
+      chatRecipeId === "builtin.smart"
+    );
   updateSafetyState(m, null, running);
 }
 
@@ -2367,8 +2431,15 @@ async function selectConversation(id) {
     const nm = normalizeMode(data.conversation.mode);
     // Ensure contextual options visible before setting value
     chatMode = nm;
+    chatRecipeId = recipeIdFromMode(nm, null);
     updateComposerChrome(nm);
     $("chat-mode").value = nm;
+    if (
+      $("chat-recipe") &&
+      [...$("chat-recipe").options].some((o) => o.value === chatRecipeId)
+    ) {
+      $("chat-recipe").value = chatRecipeId;
+    }
     renderAgentContext(data.agentContext || agentContext);
   }
   syncSessionTabs(chatMode);
@@ -2623,8 +2694,15 @@ async function sendPrompt(extra = {}) {
     $("status").textContent = "Type a message first";
     return;
   }
-  chatMode = extra.mode || $("chat-mode")?.value || "auto";
-  const selectedWorkflowId = ($("chat-workflow")?.value || "").trim();
+  const selectedRecipe =
+    extra.recipeId ||
+    ($("chat-recipe")?.value || "").trim() ||
+    chatRecipeId ||
+    "builtin.smart";
+  syncModeFromRecipe(selectedRecipe);
+  const selectedWorkflowId = selectedRecipe.startsWith("builtin.")
+    ? ""
+    : selectedRecipe;
   const effectiveMode = selectedWorkflowId
     ? "workflow"
     : normalizeMode(chatMode);
@@ -2639,23 +2717,12 @@ async function sendPrompt(extra = {}) {
     }
   }
 
-  if (effectiveMode === "workflow" && !selectedWorkflowId) {
-    $("status").textContent =
-      "Choose a team recipe in the composer (or Settings → Team recipes)";
-    updateComposerChrome("workflow");
-    if ($("chat-workflow")) $("chat-workflow").focus();
-    return;
-  }
-  if (
-    effectiveMode === "workflow" &&
-    selectedWorkflowId &&
-    !(appSettings.workflows || []).some((w) => w.id === selectedWorkflowId)
-  ) {
-    $("status").textContent =
-      "Unknown team recipe — open Settings and save your recipes";
-    return;
-  }
   if (selectedWorkflowId) {
+    if (!(appSettings.workflows || []).some((w) => w.id === selectedWorkflowId)) {
+      $("status").textContent =
+        "Unknown team recipe — open Settings and save your recipes";
+      return;
+    }
     const wf = (appSettings.workflows || []).find(
       (w) => w.id === selectedWorkflowId,
     );
@@ -2737,6 +2804,7 @@ async function sendPrompt(extra = {}) {
           $("opt-ask-review")?.checked ??
           appSettings?.pipeline?.reviewAskWithSecondAgent
         ),
+        recipeId: selectedRecipe,
         workflowId: selectedWorkflowId || undefined,
         mode: effectiveMode,
       }),
@@ -3977,8 +4045,16 @@ $("btn-open-diff-right")?.addEventListener("click", () => {
   if (lastDiffRunId) openDiffForRun(lastDiffRunId);
 });
 
+$("chat-recipe")?.addEventListener("change", () => {
+  const id = $("chat-recipe").value;
+  syncModeFromRecipe(id);
+  updateComposerChrome(chatMode);
+});
+
 $("chat-mode")?.addEventListener("change", () => {
   chatMode = normalizeMode($("chat-mode").value);
+  chatRecipeId = recipeIdFromMode(chatMode, $("chat-workflow")?.value);
+  if ($("chat-recipe")) $("chat-recipe").value = chatRecipeId;
   if (chatMode === "workflow" && !$("chat-workflow")?.value) {
     const first = $("chat-workflow")?.options?.[1]?.value;
     if (first) $("chat-workflow").value = first;

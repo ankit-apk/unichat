@@ -164,23 +164,27 @@
               <textarea id="prompt" rows="2" placeholder="Message UniChat…" aria-label="Message"></textarea>
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
-                  <label class="composer-mode-control">
-                    <span class="sr-only">Mode</span>
-                    <select id="chat-mode" aria-label="Conversation mode">
-                      <option value="auto">Auto</option>
-                      <option value="ask">Ask</option>
-                      <option value="plan">Plan</option>
-                      <option value="execute">Execute</option>
-                      <option value="tickets" id="mode-opt-tickets" hidden>Tickets</option>
-                      <option value="workflow" id="mode-opt-workflow" hidden>Team recipe</option>
+                  <label class="composer-mode-control" id="recipe-control">
+                    <span class="sr-only">Workflow</span>
+                    <select id="chat-recipe" aria-label="Workflow" title="How this message is handled">
+                      <option value="builtin.smart">Smart</option>
+                      <option value="builtin.quick_qa">Quick Q&amp;A</option>
+                      <option value="builtin.plan_change">Plan a change</option>
+                      <option value="builtin.ship_carefully">Ship carefully</option>
                     </select>
                   </label>
-                  <label class="composer-mode-control" id="workflow-control" hidden>
-                    <span class="sr-only">Team recipe</span>
-                    <select id="chat-workflow" aria-label="Team recipe" title="Optional cast for this message">
-                      <option value="">Off (stock path)</option>
-                    </select>
-                  </label>
+                  <!-- Hidden legacy mode/workflow selects for API parity + advanced sync -->
+                  <select id="chat-mode" hidden aria-hidden="true" tabindex="-1">
+                    <option value="auto">Auto</option>
+                    <option value="ask">Ask</option>
+                    <option value="plan">Plan</option>
+                    <option value="execute">Execute</option>
+                    <option value="tickets" id="mode-opt-tickets">Tickets</option>
+                    <option value="workflow" id="mode-opt-workflow">Team recipe</option>
+                  </select>
+                  <select id="chat-workflow" hidden aria-hidden="true" tabindex="-1">
+                    <option value="">—</option>
+                  </select>
                   <details class="composer-more" id="composer-more">
                     <summary class="composer-more-summary">Options</summary>
                     <div class="composer-more-panel">

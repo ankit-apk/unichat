@@ -48,6 +48,7 @@ class RunRepositoryImpl implements RunRepository {
       if (params.title != null) 'title': params.title,
       if (params.mode != null) 'mode': params.mode!.apiValue,
       if (params.workflowId != null) 'workflowId': params.workflowId,
+      if (params.recipeId != null) 'recipeId': params.recipeId,
       if (params.ticketId != null) 'ticketId': params.ticketId,
       if (params.baselineMode != null) 'baselineMode': params.baselineMode,
       if (params.testCommand != null) 'testCommand': params.testCommand,

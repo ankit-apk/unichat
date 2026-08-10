@@ -12,26 +12,40 @@ The default surface is a **conversation**, not an orchestration dashboard.
 | Left rail | Active **project** picker + chat list |
 | Header | `project / conversation` breadcrumb · contextual **Tickets** · inspector toggle · agent overflow |
 | Main | Transcript · **run summary** (durable outcomes) · composer |
-| Composer | **Mode** select (Auto default) · Options · Send |
+| Composer | **Workflow** select (Smart default) · Options · Send |
 | Status bar | Branch control · path · **safety state** |
 | Right rail | **Changes** + **Status** only (collapsed by default; opens on patch) |
 
-## Modes (backend values unchanged)
+## Workflow-first (composer) — D035
 
-| Mode | When to use | Safety state |
-|------|-------------|--------------|
-| **auto** | Quiet default; routes Ask vs Execute | Contextual |
+Users pick a **workflow**, not Ask/Plan/Execute labels.
+
+| Workflow (UI) | Engine mapping | Safety |
+|---------------|----------------|--------|
+| **Smart** | `auto` | Contextual |
+| **Quick Q&A** | `ask` | Read-only |
+| **Plan a change** | `plan` (+ plan review default) | Read-only |
+| **Ship carefully** | `execute` | Isolation · **required** review · **manual Apply** |
+| **Custom Team recipe** | `workflow` + `workflowId` | Isolation when write steps; review rules unchanged |
+
+Built-in mutating recipes **never** inherit global skip-review or auto-apply.
+
+## Modes (backend / internal values)
+
+| Mode | Role | Safety state |
+|------|------|--------------|
+| **auto** | Smart router | Contextual |
 | **ask** | Read-only Q&A | Read-only |
 | **plan** | Prose + draft tickets | Read-only |
-| **tickets** | Refine board (contextual when board exists) | Read-only |
+| **tickets** | Board refine (header/board UI, not composer mode) | Read-only |
 | **execute** | One ticket / ad-hoc change in isolation | Isolated until Apply |
-| **workflow** | Custom cast (contextual when workflows exist) | Isolated until Apply |
+| **workflow** | Custom cast | Isolated until Apply |
 
 Legacy aliases still map to execute: `change`, `implement`, `full`, `fast`.
 
 ## Progressive disclosure
 
-- **Auto** is default; Ask / Plan / Execute always in composer; Tickets / Workflow options appear when relevant.
+- **Smart** is default; other built-in workflows always visible; custom recipes under Advanced group.
 - Per-run **Options** (clarify, second-agent reviews) are not global-only; Settings hold defaults.
 - Pipeline stages appear only while a run is live (`live-stage`).
 - Run outcomes live on the **run summary** card, not only the transient stage indicator.

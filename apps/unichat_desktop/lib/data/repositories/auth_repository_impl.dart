@@ -22,11 +22,16 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<void> setToken(String? token) async {
     final t = (token ?? '').trim();
+    // Always apply in-memory first so API calls work even if persist fails.
     _client.setToken(t);
-    if (t.isEmpty) {
-      await _tokenStore.clear();
-    } else {
-      await _tokenStore.setToken(t);
+    try {
+      if (t.isEmpty) {
+        await _tokenStore.clear();
+      } else {
+        await _tokenStore.setToken(t);
+      }
+    } catch (_) {
+      // SecureTokenStore is fail-open; never block connect on persist errors.
     }
   }
 
@@ -84,16 +89,21 @@ class AuthRepositoryImpl implements AuthRepository {
     String? apiToken,
   }) async {
     if (baseUrl != null || apiToken != null) {
+      final trimmed = apiToken?.trim();
       _client.updateConfig(
         _client.config.copyWith(
           baseUrl: baseUrl,
-          apiToken: apiToken,
+          // Empty string means "no token yet" — keep existing client token so
+          // loopback bootstrap in [authStatus] can still apply the server token.
+          apiToken: (trimmed != null && trimmed.isNotEmpty) ? trimmed : null,
         ),
       );
     }
-    // Persist caller-supplied token (including empty → clear).
-    if (apiToken != null) {
-      await setToken(apiToken);
+    // Only persist a non-empty caller-supplied token. Empty must not clear
+    // storage or hit Keychain (macOS -34018 under sandbox without signing).
+    final supplied = apiToken?.trim();
+    if (supplied != null && supplied.isNotEmpty) {
+      await setToken(supplied);
     }
     final healthResult = await health();
     final authResult = await authStatus();
@@ -113,3 +123,4 @@ class AuthRepositoryImpl implements AuthRepository {
     );
   }
 }
+

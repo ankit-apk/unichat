@@ -61,7 +61,13 @@ Future<void> configureDependencies({
   sl.registerSingleton<SecureTokenStore>(tokenStore);
 
   // Load API token from secure storage before building Dio / cubits.
-  final savedToken = (await tokenStore.getToken())?.trim() ?? '';
+  // Fail-open: Keychain entitlement issues must not block app startup.
+  String savedToken = '';
+  try {
+    savedToken = (await tokenStore.getToken())?.trim() ?? '';
+  } catch (_) {
+    savedToken = '';
+  }
   final base = config ?? const ConnectionConfig();
   final connection = base.apiToken.isNotEmpty
       ? base

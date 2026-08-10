@@ -21,6 +21,10 @@ import {
 import { executeWorkflowRun } from "./orchestrator/workflow.js";
 import { withConversationLock } from "./orchestrator/run_lock.js";
 import { cancelRun } from "./orchestrator/run_control.js";
+import {
+  listBuiltinRecipes,
+  resolveRunInvocation,
+} from "./orchestrator/builtin_recipes.js";
 import type {
   AgentProfile,
   BaselineMode,
@@ -156,6 +160,30 @@ export async function startServer(opts: {
 
   app.get("/api/settings", (_req, res) => {
     res.json(loadSettings(opts.dataRoot));
+  });
+
+  /**
+   * Workflow-first picker catalog: built-ins + user Team Recipes.
+   * Clients should prefer recipeId on POST /api/runs.
+   */
+  app.get("/api/recipes", (_req, res) => {
+    const settings = loadSettings(opts.dataRoot);
+    const custom = (settings.workflows || []).map((w) => ({
+      id: w.id,
+      name: w.name,
+      summary: w.description || "Custom team recipe",
+      description: w.description || "",
+      source: "custom" as const,
+      stepCount: w.steps?.length ?? 0,
+    }));
+    res.json({
+      defaultRecipeId: "builtin.smart",
+      builtins: listBuiltinRecipes().map((r) => ({
+        ...r,
+        source: "builtin" as const,
+      })),
+      custom,
+    });
   });
 
   app.patch("/api/settings", (req, res) => {
@@ -696,6 +724,11 @@ export async function startServer(opts: {
       reviewAskWithSecondAgent?: boolean;
       /** Run a custom multi-persona workflow instead of stock modes. */
       workflowId?: string;
+      /**
+       * Workflow-first facade id: builtin.* or custom Team Recipe id.
+       * Preferred over raw mode when present.
+       */
+      recipeId?: string;
     };
     if (!body.folder || !body.prompt) {
       res.status(400).json({ error: "folder and prompt required" });
@@ -704,6 +737,30 @@ export async function startServer(opts: {
     const settings = loadSettings(opts.dataRoot);
     const dest = path.resolve(body.folder);
     let conversationId = body.conversationId;
+    const existingConv = conversationId
+      ? store.getConversation(conversationId)
+      : null;
+    // Mode precedence for resolution: explicit body → stored conversation → settings default.
+    const modeForResolve =
+      body.mode ??
+      existingConv?.mode ??
+      settings.pipeline.defaultMode ??
+      "auto";
+    const invocation = resolveRunInvocation({
+      recipeId: body.recipeId,
+      workflowId: body.workflowId,
+      mode: modeForResolve,
+      defaultWorkflowId: settings.pipeline.defaultWorkflowId,
+      skipReviewDefault: settings.pipeline.skipReviewDefault === true,
+      autoApplyDefault: settings.pipeline.autoApplyDefault === true,
+      reviewPlanWithSecondAgent:
+        body.reviewPlanWithSecondAgent ??
+        settings.pipeline.reviewPlanWithSecondAgent !== false,
+      reviewAskWithSecondAgent:
+        body.reviewAskWithSecondAgent ??
+        settings.pipeline.reviewAskWithSecondAgent === true,
+      bodyAutoApply: body.autoApply,
+    });
     if (!conversationId) {
       const conv = store.createConversation({
         id: uuid(),
@@ -711,13 +768,13 @@ export async function startServer(opts: {
         roots: [{ path: dest, access: "read-write" }],
         baselineMode:
           body.baselineMode ?? settings.pipeline.defaultBaselineMode,
-        mode: body.mode ?? settings.pipeline.defaultMode ?? "auto",
+        mode: invocation.mode,
       });
       conversationId = conv.id;
     } else {
       // Keep session title / mode in sync with the latest user intent
       store.updateConversationMeta(conversationId, {
-        ...(body.mode ? { mode: body.mode } : {}),
+        mode: invocation.mode,
         title: body.prompt.slice(0, 80),
       });
     }
@@ -819,12 +876,14 @@ export async function startServer(opts: {
     };
 
     try {
-      write({ type: "start", conversationId });
-      const mode =
-        body.mode ||
-        store.getConversation(conversationId)?.mode ||
-        settings.pipeline.defaultMode ||
-        "auto";
+      write({
+        type: "start",
+        conversationId,
+        recipeId: invocation.recipeId,
+        recipeLabel: invocation.label,
+        recipeSource: invocation.source,
+      });
+      const mode = invocation.mode;
       // Permissions: never auto-approve for RO modes; Execute uses settings or body.
       const autoApprove =
         mode === "ask" || mode === "plan" || mode === "tickets"
@@ -847,12 +906,7 @@ export async function startServer(opts: {
       permissionBroker.on("request", onPerm);
       permissionBroker.on("soft_expired", onSoft);
       try {
-        const workflowId =
-          body.workflowId ||
-          (mode === "workflow"
-            ? settings.pipeline.defaultWorkflowId || undefined
-            : undefined) ||
-          undefined;
+        const workflowId = invocation.workflowId;
 
         const run = await withConversationLock(conversationId, () => {
           if (workflowId) {
@@ -869,7 +923,7 @@ export async function startServer(opts: {
                 (body.testCommand ?? settings.pipeline.defaultTestCommand) ||
                 undefined,
               maxRounds: body.maxRounds ?? settings.pipeline.maxRounds,
-              autoApply: body.autoApply ?? settings.pipeline.autoApplyDefault,
+              autoApply: invocation.autoApply,
               autoApprovePermissions: autoApprove,
               onEvent: (ev) => write({ type: "event", event: ev }),
             });
@@ -886,25 +940,20 @@ export async function startServer(opts: {
               (body.testCommand ?? settings.pipeline.defaultTestCommand) ||
               undefined,
             maxRounds: body.maxRounds ?? settings.pipeline.maxRounds,
-            autoApply: body.autoApply ?? settings.pipeline.autoApplyDefault,
+            autoApply: invocation.autoApply,
             autoApprovePermissions: autoApprove,
             forceNewSessions: body.forceNewSessions,
             mode,
-            skipReview:
-              mode === "fast" || settings.pipeline.skipReviewDefault === true,
+            skipReview: invocation.skipReview,
             ticketId: body.ticketId,
             clarifyFirst:
               body.clarifyFirst ?? settings.pipeline.clarifyFirst === true,
-            reviewPlanWithSecondAgent:
-              body.reviewPlanWithSecondAgent ??
-              settings.pipeline.reviewPlanWithSecondAgent !== false,
-            reviewAskWithSecondAgent:
-              body.reviewAskWithSecondAgent ??
-              settings.pipeline.reviewAskWithSecondAgent === true,
+            reviewPlanWithSecondAgent: invocation.reviewPlanWithSecondAgent,
+            reviewAskWithSecondAgent: invocation.reviewAskWithSecondAgent,
             onEvent: (ev) => write({ type: "event", event: ev }),
           });
         });
-        write({ type: "done", run });
+        write({ type: "done", run, recipeId: invocation.recipeId });
       } finally {
         permissionBroker.off("request", onPerm);
         permissionBroker.off("soft_expired", onSoft);

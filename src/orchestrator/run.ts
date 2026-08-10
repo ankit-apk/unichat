@@ -75,6 +75,7 @@ import { isPermissionTimeoutError } from "../permissions/queue.js";
 import { ArtifactBus } from "./artifacts.js";
 import { synthesizeRun } from "./synthesis.js";
 import { buildEvidenceReport, writeEvidenceReport } from "./evidence.js";
+import { wrapProductPrompt } from "./agent_context/index.js";
 import {
   describeControlPlan,
   missionStageFromRunState,
@@ -2714,7 +2715,7 @@ export async function resetConversationSessions(
 }
 
 function buildPrimaryPrompt(user: string, baselineId: string): string {
-  return `You are the primary coding agent in UniChat working inside an ISOLATED workspace copy.
+  const taskBody = `You are the primary coding agent working inside an ISOLATED workspace copy.
 You must make all file changes only in the current working directory (the isolation tree).
 Do not try to access the user's original tree outside this cwd.
 
@@ -2727,6 +2728,12 @@ Implement the task completely. Prefer small, correct changes. Run no destructive
 When done, briefly summarize what you changed.
 
 If you only answered a question and made no file edits, say so clearly.`;
+  return wrapProductPrompt({
+    mode: "execute",
+    job: "edit",
+    userIntent: user,
+    taskBody,
+  });
 }
 
 function buildRevisionPrompt(
@@ -2743,7 +2750,7 @@ ${taskContext.ticketId ? `Ticket: ${taskContext.ticketId} — ${taskContext.tick
 ${taskContext.planGoals?.length ? `Plan goals:\n${taskContext.planGoals.map((g) => `- ${g}`).join("\n")}` : ""}
 `
     : "";
-  return `You are revising your previous work in the same isolated workspace based on review/test feedback.
+  const taskBody = `You are revising your previous work in the same isolated workspace based on review/test feedback.
 ${ctx}
 Original user message:
 ${user}
@@ -2754,6 +2761,16 @@ ${feedback}
 Edit the codebase to resolve the feedback. Stay within the isolation cwd.
 If the approved ticket acceptance criteria are already met, do not undo them.
 If no further code changes are needed, explain briefly.`;
+  return wrapProductPrompt({
+    mode: "execute",
+    job: "edit",
+    userIntent: taskContext?.userIntent || user,
+    taskBody,
+    activeTicketLine: taskContext?.ticketId
+      ? `${taskContext.ticketId}: ${taskContext.ticketTitle}`
+      : undefined,
+    referenceBlocks: [{ label: "review_feedback", body: feedback }],
+  });
 }
 
 function buildReviewPrompt(opts: {
@@ -2780,7 +2797,7 @@ ${tc.lastReviewFeedback ? `### Prior review feedback\n${tc.lastReviewFeedback}\n
 `
     : `User task:\n${opts.userPrompt}\n`;
 
-  return `You are a READ-ONLY reviewer. You MUST NOT modify any files.
+  const taskBody = `You are a READ-ONLY reviewer. You MUST NOT modify any files.
 Review the concrete workspace state and patch summary for correctness, security, and completeness.
 
 ${taskBlock}
@@ -2792,26 +2809,26 @@ change_count: ${opts.changeCount}
 Patch summary:
 ${opts.bundleSummary}
 
-Respond with a JSON object (optionally in a fenced code block) with this schema:
-{
-  "status": "aligned" | "needs_attention" | "blocked",
-  "decision": "approve" | "request_revision" | "block",
-  "iterate": true | false,
-  "feedback_for_editor": "what the editor should fix if iterate is true",
-  "summary": "short summary",
-  "reviewed_tree_id": "${opts.resultTreeId}",
-  "findings": [
-    { "severity": "blocking"|"high"|"medium"|"low"|"info", "path": "optional", "message": "..." }
-  ]
-}
-
 Rules:
 - Judge the work against the AUTHORITATIVE TASK above, not against a truncated chat message.
 - If change_count>0 and the patch implements the approved ticket/acceptance criteria, prefer decision=approve iterate=false.
 - Do NOT request revision to undo intentional approved ticket work.
 - Set iterate=true only when the editor must change code to meet acceptance criteria or fix a real defect.
-- You MUST set reviewed_tree_id exactly to the result_tree_id above.
-- Use blocked only for serious safety/correctness issues.`;
+- You MUST set reviewed_tree_id exactly to "${opts.resultTreeId}".
+- Use blocked only for serious safety/correctness issues.
+- JSON review.v1 is required (prose-only aligned is rejected).`;
+  return wrapProductPrompt({
+    mode: "execute",
+    job: "review",
+    userIntent: tc?.userIntent || opts.userPrompt,
+    taskBody,
+    activeTicketLine: tc?.ticketId
+      ? `${tc.ticketId}: ${tc.ticketTitle}`
+      : undefined,
+    referenceBlocks: [
+      { label: "patch_summary", body: opts.bundleSummary },
+    ],
+  });
 }
 
 function truncate(s: string, n: number): string {

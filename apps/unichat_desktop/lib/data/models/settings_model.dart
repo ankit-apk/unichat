@@ -41,12 +41,17 @@ class SettingsModel {
         'defaultFolder': settings.defaultFolder,
         'defaultMode': settings.defaultMode.apiValue,
         'editorAgentId': settings.editorAgentId,
-        if (settings.reviewerAgentId != null)
-          'reviewerAgentId': settings.reviewerAgentId,
+        'reviewerAgentId': settings.reviewerAgentId,
         'maxRounds': settings.maxRounds,
         'autoApplyDefault': settings.autoApply,
-        if (settings.defaultWorkflowId != null)
-          'defaultWorkflowId': settings.defaultWorkflowId,
+        'defaultTestCommand': settings.defaultTestCommand,
+        'defaultBaselineMode': settings.defaultBaselineMode.apiValue,
+        'skipReviewDefault': settings.skipReviewDefault,
+        'autoApprovePermissions': settings.autoApprovePermissions,
+        'notificationSounds': settings.notificationSounds,
+        'clarifyFirst': settings.clarifyFirst,
+        'reviewPlanWithSecondAgent': settings.reviewPlanWithSecondAgent,
+        'defaultWorkflowId': settings.defaultWorkflowId,
       },
       'personas': settings.personas
           .map(
@@ -64,7 +69,8 @@ class SettingsModel {
             (w) => {
               'id': w.id,
               'name': w.name,
-              if (w.description != null) 'description': w.description,
+              if (w.description != null && w.description!.isNotEmpty)
+                'description': w.description,
               'steps': w.steps
                   .map(
                     (s) => {
@@ -72,8 +78,10 @@ class SettingsModel {
                       'personaId': s.personaId,
                       'agentId': s.agentId,
                       'job': s.job.apiValue,
-                      if (s.label != null) 'label': s.label,
-                      if (s.instructions != null)
+                      if (s.label != null && s.label!.isNotEmpty)
+                        'label': s.label,
+                      if (s.instructions != null &&
+                          s.instructions!.isNotEmpty)
                         'instructions': s.instructions,
                       'awaitApproval': s.awaitApproval,
                     },
@@ -87,17 +95,31 @@ class SettingsModel {
 
   AppSettingsEntity toEntity() {
     final p = pipeline;
+    final reviewerRaw = p['reviewerAgentId']?.toString();
     return AppSettingsEntity(
       defaultFolder: p['defaultFolder']?.toString() ?? '',
       defaultMode: ConversationModeX.parse(p['defaultMode']?.toString()),
       editorAgentId: p['editorAgentId']?.toString() ?? 'grok',
-      reviewerAgentId: p['reviewerAgentId']?.toString(),
+      reviewerAgentId:
+          (reviewerRaw == null || reviewerRaw.isEmpty) ? null : reviewerRaw,
       maxRounds: _asInt(p['maxRounds'], fallback: 3),
       autoApply: p['autoApplyDefault'] == true || p['autoApply'] == true,
+      defaultTestCommand: p['defaultTestCommand']?.toString() ?? '',
+      defaultBaselineMode:
+          BaselineModeX.parse(p['defaultBaselineMode']?.toString()),
+      skipReviewDefault: p['skipReviewDefault'] == true,
+      autoApprovePermissions: p['autoApprovePermissions'] == true,
+      notificationSounds: p['notificationSounds'] != false,
+      clarifyFirst: p['clarifyFirst'] == true,
+      reviewPlanWithSecondAgent: p['reviewPlanWithSecondAgent'] != false,
       personas: personas.map(_personaToEntity).toList(),
       workflows: workflows.map(_workflowToEntity).toList(),
       agents: agents.map(_agentToEntity).toList(),
-      defaultWorkflowId: p['defaultWorkflowId']?.toString(),
+      defaultWorkflowId: () {
+        final v = p['defaultWorkflowId']?.toString();
+        if (v == null || v.isEmpty) return null;
+        return v;
+      }(),
       updatedAt: DateTime.tryParse(updatedAt),
     );
   }

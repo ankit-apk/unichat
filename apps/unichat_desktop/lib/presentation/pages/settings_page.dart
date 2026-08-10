@@ -1,270 +1,342 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../domain/usecases/recipe_cast_line.dart';
+import '../../core/theme/app_theme.dart';
 import '../bloc/connection/connection_cubit.dart';
 import '../bloc/settings/settings_cubit.dart';
+import '../widgets/settings/agents_section.dart';
+import '../widgets/settings/connection_section.dart';
+import '../widgets/settings/general_section.dart';
+import '../widgets/settings/personas_section.dart';
+import '../widgets/settings/pipeline_section.dart';
+import '../widgets/settings/recipes_section.dart';
+import '../widgets/settings/settings_section_id.dart';
+import '../widgets/settings/workspace_section.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.initialSection});
+
+  /// Optional deep-link section (`personas`, `workflows`, …).
+  final String? initialSection;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final TextEditingController _baseUrl;
-  late final TextEditingController _token;
-  late final TextEditingController _folder;
-
   @override
   void initState() {
     super.initState();
-    final s = context.read<SettingsCubit>().state;
-    _baseUrl = TextEditingController(text: s.baseUrl);
-    _token = TextEditingController(text: s.token);
-    _folder = TextEditingController(text: s.settings.defaultFolder);
+    final section = SettingsSectionIdX.parse(widget.initialSection);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<SettingsCubit>().load();
+      if (!mounted) return;
+      final cubit = context.read<SettingsCubit>();
+      cubit.setSection(section);
+      cubit.load(section: section);
     });
   }
 
-  @override
-  void dispose() {
-    _baseUrl.dispose();
-    _token.dispose();
-    _folder.dispose();
-    super.dispose();
+  Future<void> _save(BuildContext context) async {
+    final cubit = context.read<SettingsCubit>();
+    await cubit.save();
+    if (!context.mounted) return;
+    final st = cubit.state;
+    if (st.error == null && st.saved) {
+      await context.read<ConnectionCubit>().connect(
+            baseUrl: st.baseUrl,
+            token: st.token,
+          );
+    }
+  }
+
+  IconData _iconFor(SettingsSectionId id) {
+    switch (id) {
+      case SettingsSectionId.general:
+        return Icons.tune;
+      case SettingsSectionId.connection:
+        return Icons.link;
+      case SettingsSectionId.agents:
+        return Icons.smart_toy_outlined;
+      case SettingsSectionId.pipeline:
+        return Icons.account_tree_outlined;
+      case SettingsSectionId.personas:
+        return Icons.groups_outlined;
+      case SettingsSectionId.workflows:
+        return Icons.schema_outlined;
+      case SettingsSectionId.workspace:
+        return Icons.folder_special_outlined;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pal = theme.extension<UniPalette>();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/');
-            }
-          },
-        ),
-        actions: [
-          BlocBuilder<SettingsCubit, SettingsState>(
-            builder: (context, state) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: FilledButton(
-                  onPressed: state.saving
-                      ? null
-                      : () async {
-                          final cubit = context.read<SettingsCubit>();
-                          cubit.setBaseUrl(_baseUrl.text.trim());
-                          cubit.setToken(_token.text.trim());
-                          cubit.setDefaultFolder(_folder.text.trim());
-                          await cubit.save();
-                          if (!context.mounted) return;
-                          await context.read<ConnectionCubit>().connect(
-                                baseUrl: _baseUrl.text.trim(),
-                                token: _token.text.trim(),
-                              );
-                        },
-                  child: Text(state.saving ? 'Saving…' : 'Save'),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
-      body: BlocConsumer<SettingsCubit, SettingsState>(
-        listener: (context, state) {
-          if (state.settings.defaultFolder != _folder.text &&
-              !state.saving &&
-              !state.loading) {
-            _folder.text = state.settings.defaultFolder;
-          }
-          if (state.baseUrl.isNotEmpty && _baseUrl.text.isEmpty) {
-            _baseUrl.text = state.baseUrl;
-          }
-          // Sync token field when secure store / Dio loads a token.
-          if (!state.saving &&
-              !state.loading &&
-              state.token.isNotEmpty &&
-              _token.text.isEmpty) {
-            _token.text = state.token;
-          }
-          if (state.saved) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Settings saved')),
-            );
-          }
-          if (state.error != null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(state.error!)),
-            );
-          }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+          _save(context);
         },
-        builder: (context, state) {
-          if (state.loading && state.personas.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              Text('Connection', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _baseUrl,
-                decoration: const InputDecoration(
-                  labelText: 'Base URL',
-                  hintText: 'http://127.0.0.1:8787',
-                ),
-                onChanged: context.read<SettingsCubit>().setBaseUrl,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _token,
-                decoration: const InputDecoration(
-                  labelText: 'API token',
-                  hintText: 'Optional if auth disabled',
-                ),
-                obscureText: true,
-                onChanged: context.read<SettingsCubit>().setToken,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          _save(context);
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: BlocConsumer<SettingsCubit, SettingsState>(
+            listenWhen: (a, b) =>
+                a.saved != b.saved || a.error != b.error,
+            listener: (context, state) {
+              if (state.saved) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Settings saved')),
+                );
+              }
+              if (state.error != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(state.error!),
+                    backgroundColor: theme.colorScheme.error,
+                  ),
+                );
+              }
+            },
+            builder: (context, state) {
+              if (state.loading &&
+                  state.personas.isEmpty &&
+                  state.workflows.isEmpty &&
+                  state.settings.agents.isEmpty) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              final section = state.section;
+              return Column(
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _folder,
-                      decoration: const InputDecoration(
-                        labelText: 'Default project folder',
-                        hintText: '/absolute/path/to/repo',
+                  // Top bar
+                  Material(
+                    color: pal?.bgElevated ?? theme.colorScheme.surface,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 4, 12, 4),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.arrow_back),
+                              tooltip: 'Back to chat',
+                              onPressed: () {
+                                if (state.dirty) {
+                                  _confirmLeave(context);
+                                } else if (context.canPop()) {
+                                  context.pop();
+                                } else {
+                                  context.go('/');
+                                }
+                              },
+                            ),
+                            const SizedBox(width: 4),
+                            Text('Settings', style: theme.textTheme.titleLarge),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                section.subtitle,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: pal?.mutedStrong,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (state.dirty)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 12),
+                                child: Text(
+                                  'Unsaved changes',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: pal?.warning,
+                                  ),
+                                ),
+                              ),
+                            if (state.dirty)
+                              TextButton(
+                                onPressed: state.saving
+                                    ? null
+                                    : () => context
+                                        .read<SettingsCubit>()
+                                        .discardChanges(),
+                                child: const Text('Discard'),
+                              ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: state.saving
+                                  ? null
+                                  : () => _save(context),
+                              child: Text(
+                                state.saving ? 'Saving…' : 'Save changes',
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      onChanged:
-                          context.read<SettingsCubit>().setDefaultFolder,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: OutlinedButton.icon(
-                      onPressed: state.saving
-                          ? null
-                          : () async {
-                              final path = await context
-                                  .read<SettingsCubit>()
-                                  .browseProjectFolder();
-                              if (path != null && mounted) {
-                                _folder.text = path;
-                              }
-                            },
-                      icon: const Icon(Icons.folder_open, size: 18),
-                      label: const Text('Browse…'),
+                  Divider(height: 1, color: pal?.border),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Nav rail
+                        Material(
+                          color: pal?.panelSoft ??
+                              theme.colorScheme.surfaceContainerLow,
+                          child: SizedBox(
+                            width: 200,
+                            child: ListView(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              children: [
+                                for (final id in SettingsSectionId.values)
+                                  _NavTile(
+                                    icon: _iconFor(id),
+                                    label: id.label,
+                                    selected: section == id,
+                                    onTap: () => context
+                                        .read<SettingsCubit>()
+                                        .setSection(id),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        VerticalDivider(width: 1, color: pal?.border),
+                        // Content
+                        Expanded(
+                          child: ColoredBox(
+                            color: pal?.bg ?? theme.colorScheme.surface,
+                            child: _sectionBody(section),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-              ),
-              if (state.recentProjects.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Recent projects', style: theme.textTheme.titleSmall),
-                const SizedBox(height: 6),
-                ...state.recentProjects.map(
-                  (p) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.history, size: 18),
-                    title: Text(
-                      p,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionBody(SettingsSectionId section) {
+    switch (section) {
+      case SettingsSectionId.general:
+        return const GeneralSection();
+      case SettingsSectionId.connection:
+        return const ConnectionSection();
+      case SettingsSectionId.agents:
+        return const AgentsSection();
+      case SettingsSectionId.pipeline:
+        return const PipelineSection();
+      case SettingsSectionId.personas:
+        return const PersonasSection();
+      case SettingsSectionId.workflows:
+        return const RecipesSection();
+      case SettingsSectionId.workspace:
+        return const WorkspaceSection();
+    }
+  }
+
+  Future<void> _confirmLeave(BuildContext context) async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unsaved changes'),
+        content: const Text(
+          'You have unsaved settings. Leave without saving?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Stay'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && context.mounted) {
+      await context.read<SettingsCubit>().discardChanges();
+      if (context.mounted) {
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/');
+        }
+      }
+    }
+  }
+}
+
+class _NavTile extends StatelessWidget {
+  const _NavTile({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pal = theme.extension<UniPalette>();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Material(
+        color: selected
+            ? (pal?.accentSoft ?? theme.colorScheme.primaryContainer)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: selected
+                      ? (pal?.accent ?? theme.colorScheme.primary)
+                      : (pal?.mutedStrong ?? theme.iconTheme.color),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight:
+                          selected ? FontWeight.w600 : FontWeight.w400,
+                      color: selected
+                          ? (pal?.text ?? theme.colorScheme.onSurface)
+                          : (pal?.textSoft ?? theme.colorScheme.onSurface),
                     ),
-                    onTap: () async {
-                      await context
-                          .read<SettingsCubit>()
-                          .applyProjectFolder(p);
-                      if (mounted) _folder.text = p;
-                    },
                   ),
                 ),
               ],
-              const SizedBox(height: 28),
-              Text('Personas', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 4),
-              Text(
-                'Named cast members (read-only list for now).',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (state.personas.isEmpty)
-                Text(
-                  'No personas configured on the server.',
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                ...state.personas.map(
-                  (p) => Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text(p.name),
-                      subtitle: Text(
-                        [
-                          if (p.agentId.isNotEmpty) 'CLI: ${p.agentId}',
-                          p.isReadOnly ? 'read-only' : 'read-write hint',
-                        ].join(' · '),
-                      ),
-                      trailing: p.systemPrompt.isNotEmpty
-                          ? Tooltip(
-                              message: p.systemPrompt,
-                              child: const Icon(Icons.info_outline, size: 18),
-                            )
-                          : null,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 28),
-              Text('Team recipes', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 4),
-              Text(
-                'Optional cast for one message. Mode value remains workflow.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (state.workflows.isEmpty)
-                Text(
-                  'No team recipes yet. Create them in the web UI or via API.',
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                ...state.workflows.map((w) {
-                  final cast = recipeCastLine(w, state.personas);
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      title: Text(w.name),
-                      subtitle: Text(
-                        cast,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  );
-                }),
-            ],
-          );
-        },
+            ),
+          ),
+        ),
       ),
     );
   }

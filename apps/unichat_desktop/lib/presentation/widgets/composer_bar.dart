@@ -7,10 +7,9 @@ import '../../domain/entities/conversation.dart';
 import '../../domain/entities/safety_state.dart';
 import '../../domain/entities/workflow.dart';
 import 'cast_strip.dart';
-import 'mode_labels.dart';
 import 'safety_badge.dart';
 
-/// Composer shell matching web `.composer-shell` + toolbar pills.
+/// Composer shell matching web: single Workflow picker + message + send.
 class ComposerBar extends StatefulWidget {
   const ComposerBar({
     super.key,
@@ -18,12 +17,14 @@ class ComposerBar extends StatefulWidget {
     required this.mode,
     required this.workflows,
     required this.workflowId,
+    required this.recipeId,
     required this.castLabels,
     required this.safety,
     required this.sending,
     required this.onTextChanged,
     required this.onModeChanged,
     required this.onWorkflowChanged,
+    required this.onRecipeChanged,
     required this.onSend,
   });
 
@@ -31,12 +32,14 @@ class ComposerBar extends StatefulWidget {
   final ConversationMode mode;
   final List<WorkflowEntity> workflows;
   final String? workflowId;
+  final String recipeId;
   final List<String> castLabels;
   final SafetyState safety;
   final bool sending;
   final ValueChanged<String> onTextChanged;
   final ValueChanged<ConversationMode> onModeChanged;
   final ValueChanged<String?> onWorkflowChanged;
+  final ValueChanged<String> onRecipeChanged;
   final VoidCallback onSend;
 
   @override
@@ -85,18 +88,17 @@ class _ComposerBarState extends State<ComposerBar> {
 
   @override
   Widget build(BuildContext context) {
-    final modes = <ConversationMode>[
-      ConversationMode.auto,
-      ConversationMode.ask,
-      ConversationMode.plan,
-      ConversationMode.execute,
-      if (widget.workflows.isNotEmpty) ConversationMode.workflow,
+    final recipeIds = <String>[
+      'builtin.smart',
+      'builtin.quick_qa',
+      'builtin.plan_change',
+      'builtin.ship_carefully',
+      ...widget.workflows.map((w) => w.id),
     ];
-    final current = modes.contains(widget.mode.canonical)
-        ? widget.mode.canonical
-        : ConversationMode.auto;
-    final showRecipe = current == ConversationMode.workflow ||
-        (widget.workflowId != null && widget.workflowId!.isNotEmpty);
+    final currentRecipe = recipeIds.contains(widget.recipeId)
+        ? widget.recipeId
+        : 'builtin.smart';
+    final isCustom = !currentRecipe.startsWith('builtin.');
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 10),
@@ -143,43 +145,36 @@ class _ComposerBarState extends State<ComposerBar> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      _PillDropdown<ConversationMode>(
-                        value: current,
-                        items: modes,
-                        labelOf: conversationModeLabel,
-                        onChanged: widget.sending
-                            ? null
-                            : (m) {
-                                if (m != null) widget.onModeChanged(m);
-                              },
-                      ),
-                      if (showRecipe || widget.workflows.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: _PillDropdown<String?>(
-                            value: widget.workflowId,
-                            items: [
-                              null,
-                              ...widget.workflows.map((w) => w.id),
-                            ],
-                            labelOf: (id) {
-                              if (id == null) {
-                                return current == ConversationMode.workflow
-                                    ? '— Choose team recipe —'
-                                    : 'Off (stock path)';
-                              }
-                              return widget.workflows
-                                  .firstWhere(
-                                    (w) => w.id == id,
-                                    orElse: () => widget.workflows.first,
-                                  )
-                                  .name;
-                            },
-                            onChanged:
-                                widget.sending ? null : widget.onWorkflowChanged,
-                          ),
+                      Flexible(
+                        child: _PillDropdown<String>(
+                          value: currentRecipe,
+                          items: recipeIds,
+                          labelOf: (id) {
+                            switch (id) {
+                              case 'builtin.smart':
+                                return 'Smart';
+                              case 'builtin.quick_qa':
+                                return 'Quick Q&A';
+                              case 'builtin.plan_change':
+                                return 'Plan a change';
+                              case 'builtin.ship_carefully':
+                                return 'Ship carefully';
+                              default:
+                                final match = widget.workflows
+                                    .where((w) => w.id == id)
+                                    .toList();
+                                return match.isNotEmpty
+                                    ? '${match.first.name} (custom)'
+                                    : id;
+                            }
+                          },
+                          onChanged: widget.sending
+                              ? null
+                              : (id) {
+                                  if (id != null) widget.onRecipeChanged(id);
+                                },
                         ),
-                      ],
+                      ),
                       const Spacer(),
                       _SendButton(
                         sending: widget.sending,
@@ -193,13 +188,39 @@ class _ComposerBarState extends State<ComposerBar> {
               ),
             ),
           ),
-          if (current == ConversationMode.workflow)
-            CastStrip(labels: widget.castLabels),
+          if (isCustom) CastStrip(labels: widget.castLabels),
+          if (!isCustom)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _builtinHint(currentRecipe),
+                  style: GoogleFonts.outfit(
+                    fontSize: 11,
+                    color: context.uni.muted,
+                  ),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           SafetyBadge(state: widget.safety),
         ],
       ),
     );
+  }
+
+  String _builtinHint(String id) {
+    switch (id) {
+      case 'builtin.quick_qa':
+        return 'Quick Q&A · read-only';
+      case 'builtin.plan_change':
+        return 'Plan a change · tickets · read-only';
+      case 'builtin.ship_carefully':
+        return 'Ship carefully · isolation · review · Apply';
+      default:
+        return 'Smart · auto-routes each message';
+    }
   }
 }
 
@@ -229,6 +250,7 @@ class _PillDropdown<T> extends StatelessWidget {
         child: DropdownButton<T>(
           value: value,
           isDense: true,
+          isExpanded: true,
           icon: Icon(Icons.expand_more, size: 16, color: context.uni.muted),
           dropdownColor: context.uni.panel,
           style: GoogleFonts.outfit(

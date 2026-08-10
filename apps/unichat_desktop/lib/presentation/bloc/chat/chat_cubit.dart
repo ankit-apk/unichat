@@ -24,6 +24,7 @@ class ChatState extends Equatable {
     this.composerText = '',
     this.mode = ConversationMode.auto,
     this.workflowId,
+    this.recipeId = 'builtin.smart',
     this.loading = false,
     this.sending = false,
     this.error,
@@ -35,6 +36,8 @@ class ChatState extends Equatable {
   final String composerText;
   final ConversationMode mode;
   final String? workflowId;
+  /// Workflow-first selection (builtin.* or custom recipe id).
+  final String recipeId;
   final bool loading;
   final bool sending;
   final String? error;
@@ -46,6 +49,7 @@ class ChatState extends Equatable {
     String? composerText,
     ConversationMode? mode,
     String? workflowId,
+    String? recipeId,
     bool? loading,
     bool? sending,
     String? error,
@@ -61,6 +65,7 @@ class ChatState extends Equatable {
       composerText: composerText ?? this.composerText,
       mode: mode ?? this.mode,
       workflowId: clearWorkflow ? null : (workflowId ?? this.workflowId),
+      recipeId: recipeId ?? this.recipeId,
       loading: loading ?? this.loading,
       sending: sending ?? this.sending,
       error: clearError ? null : (error ?? this.error),
@@ -75,6 +80,7 @@ class ChatState extends Equatable {
         composerText,
         mode,
         workflowId,
+        recipeId,
         loading,
         sending,
         error,
@@ -138,11 +144,20 @@ class ChatCubit extends Cubit<ChatState> {
       _runCubit.reset();
       return;
     }
+    final openedMode = conversation.mode.canonical;
+    final openedRecipe = switch (openedMode) {
+      ConversationMode.ask => 'builtin.quick_qa',
+      ConversationMode.plan => 'builtin.plan_change',
+      ConversationMode.execute => 'builtin.ship_carefully',
+      ConversationMode.workflow => 'builtin.smart',
+      _ => 'builtin.smart',
+    };
     emit(
       state.copyWith(
         conversationId: conversation.id,
         folder: conversation.folder,
-        mode: conversation.mode.canonical,
+        mode: openedMode,
+        recipeId: openedRecipe,
         messages: const [],
         loading: true,
         clearError: true,
@@ -171,21 +186,50 @@ class ChatCubit extends Cubit<ChatState> {
 
   void setMode(ConversationMode mode) {
     final canonical = mode.canonical;
+    final recipeId = switch (canonical) {
+      ConversationMode.ask => 'builtin.quick_qa',
+      ConversationMode.plan => 'builtin.plan_change',
+      ConversationMode.execute => 'builtin.ship_carefully',
+      ConversationMode.workflow => state.workflowId ?? 'builtin.smart',
+      _ => 'builtin.smart',
+    };
     emit(
       state.copyWith(
         mode: canonical,
+        recipeId: recipeId,
         clearWorkflow: canonical != ConversationMode.workflow,
       ),
     );
   }
 
   void setWorkflowId(String? id) {
-    if (id == null) {
-      emit(state.copyWith(clearWorkflow: true, mode: ConversationMode.auto));
+    if (id == null || id.startsWith('builtin.')) {
+      final recipe = id ?? 'builtin.smart';
+      final mode = switch (recipe) {
+        'builtin.quick_qa' => ConversationMode.ask,
+        'builtin.plan_change' => ConversationMode.plan,
+        'builtin.ship_carefully' => ConversationMode.execute,
+        _ => ConversationMode.auto,
+      };
+      emit(
+        state.copyWith(
+          clearWorkflow: true,
+          mode: mode,
+          recipeId: recipe,
+        ),
+      );
     } else {
-      emit(state.copyWith(workflowId: id, mode: ConversationMode.workflow));
+      emit(
+        state.copyWith(
+          workflowId: id,
+          mode: ConversationMode.workflow,
+          recipeId: id,
+        ),
+      );
     }
   }
+
+  void setRecipeId(String id) => setWorkflowId(id.startsWith('builtin.') ? id : id);
 
   void setFolder(String folder) => emit(state.copyWith(folder: folder));
 
@@ -228,15 +272,18 @@ class ChatCubit extends Cubit<ChatState> {
     _permissionCubit.clear();
     await _runSub?.cancel();
 
+    final recipeId = state.recipeId;
+    final customWorkflow = recipeId.startsWith('builtin.')
+        ? null
+        : (state.workflowId ?? recipeId);
     final stream = _startRun(
       StartRunParams(
         folder: folder,
         prompt: text,
         conversationId: state.conversationId,
         mode: state.mode,
-        workflowId: state.mode == ConversationMode.workflow
-            ? state.workflowId
-            : null,
+        recipeId: recipeId,
+        workflowId: customWorkflow,
       ),
     );
 

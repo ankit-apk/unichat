@@ -6,8 +6,17 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Allow embedded UniChat server to listen (parity with DebugProfile). -->
+	<key>com.apple.security.network.server</key>
+	<true/>
 	<!-- User-selected folders via file_picker / drag-drop (Phase A project UX). -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!--
+	  Same as DebugProfile: enable keychain-access-groups only when signed with a
+	  development/distribution certificate. Until then SecureTokenStore prefs fallback.
+	-->
 </dict>
 </plist>
+
+

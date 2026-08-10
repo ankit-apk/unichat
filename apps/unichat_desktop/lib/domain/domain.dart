@@ -12,6 +12,7 @@ export 'entities/agent_profile.dart';
 export 'entities/cast_row.dart';
 export 'entities/conversation.dart';
 export 'entities/persona.dart';
+export 'entities/recipe_template.dart';
 export 'entities/plan.dart';
 export 'entities/run.dart';
 export 'entities/settings.dart';

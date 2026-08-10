@@ -170,57 +170,28 @@ export function needsRevision(review: ReviewResult): boolean {
 export function parseReviewFromText(
   text: string,
   expectedTreeId: string,
+  opts?: {
+    /**
+     * When true (default), missing reviewed_tree_id is malformed.
+     * Plan-review reuse may set false — plan JSON has no tree binding.
+     */
+    requireTreeBinding?: boolean;
+  },
 ): ReviewResult {
+  const requireTreeBinding = opts?.requireTreeBinding !== false;
   // Try fenced JSON or trailing JSON object
   const json = extractJson(text);
   if (!json) {
-    // Heuristic: look for ALIGNED / NEEDS_ATTENTION keywords
-    const lower = text.toLowerCase();
-    // Reject false positives: "not aligned", "unaligned", "non-aligned"
-    const negAligned =
-      /\bnot\s+aligned\b/.test(lower) ||
-      /\bunaligned\b/.test(lower) ||
-      /\bnon[-\s]?aligned\b/.test(lower);
-    if (
-      !negAligned &&
-      /\baligned\b/.test(lower) &&
-      !lower.includes("needs_attention") &&
-      !lower.includes("needs attention")
-    ) {
-      return {
-        status: "aligned",
-        summary: text.slice(0, 500),
-        findings: [],
-        reviewedTreeId: expectedTreeId,
-        rawText: text,
-      };
-    }
-    if (
-      negAligned ||
-      lower.includes("needs_attention") ||
-      lower.includes("needs attention") ||
-      lower.includes("concern")
-    ) {
-      return {
-        status: "needs_attention",
-        summary: text.slice(0, 500),
-        findings: [
-          {
-            severity: "high",
-            message: "Reviewer indicated attention needed (unstructured)",
-          },
-        ],
-        reviewedTreeId: expectedTreeId,
-        rawText: text,
-      };
-    }
+    // Fail closed: concrete review requires structured JSON.
+    // Prose containing the word "aligned" is never sufficient (safety gate).
     return {
       status: "malformed",
-      summary: "Could not parse structured review",
+      summary: "Could not parse structured review JSON",
       findings: [
         {
           severity: "blocking",
-          message: "Malformed review output",
+          message:
+            "Malformed review output — expected fenced JSON with status and reviewed_tree_id",
         },
       ],
       rawText: text,
@@ -236,14 +207,32 @@ export function parseReviewFromText(
           message: String(f.message ?? f.detail ?? "finding"),
         }))
       : [];
-    const reviewedTreeId = String(
-      json.reviewed_tree_id ?? json.reviewedTreeId ?? expectedTreeId,
-    );
+    const rawTree =
+      json.reviewed_tree_id ?? json.reviewedTreeId ?? json.reviewedTreeID;
+    const reviewedTreeId =
+      rawTree != null && String(rawTree).trim() !== ""
+        ? String(rawTree).trim()
+        : "";
+    // Fail closed for concrete code review: tree binding is required.
+    if (requireTreeBinding && !reviewedTreeId) {
+      return {
+        status: "malformed",
+        summary: "Review JSON missing reviewed_tree_id",
+        findings: [
+          {
+            severity: "blocking",
+            message:
+              "Malformed review — reviewed_tree_id is required and must match the isolation tree",
+          },
+        ],
+        rawText: text,
+      };
+    }
     return {
       status,
       summary: String(json.summary ?? text.slice(0, 300)),
       findings,
-      reviewedTreeId,
+      reviewedTreeId: reviewedTreeId || expectedTreeId || undefined,
       rawText: text,
     };
   } catch {
@@ -258,12 +247,17 @@ export function parseReviewFromText(
 
 function normalizeStatus(s: unknown): ReviewResult["status"] {
   const v = String(s ?? "").toLowerCase().replace(/\s+/g, "_");
-  if (v.includes("align") && !v.includes("not")) return "aligned";
-  if (v.includes("need") || v.includes("attention") || v.includes("revise"))
+  if (v === "aligned" || v === "approve" || v === "accepted") return "aligned";
+  if (
+    v === "needs_attention" ||
+    v === "request_revision" ||
+    v === "revise" ||
+    v === "needs_revision"
+  ) {
     return "needs_attention";
-  if (v.includes("block")) return "blocked";
-  if (v === "aligned") return "aligned";
-  if (v === "needs_attention") return "needs_attention";
+  }
+  if (v === "blocked" || v === "block" || v === "reject") return "blocked";
+  if (v === "malformed") return "malformed";
   return "malformed";
 }
 
