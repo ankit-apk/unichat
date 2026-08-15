@@ -1,6 +1,6 @@
 # UniChat UX — chat-first contract
 
-**Status:** Implemented (aligns with [DESIGN.md §11.7](DESIGN.md#117-chat-first-ux-contract) and D031 / D033)  
+**Status:** Implemented (aligns with [DESIGN.md §11.7](DESIGN.md#117-chat-first-ux-contract) and D031 / D033 / D037 / D038)
 **Related:** [AGENTS.md](../AGENTS.md), [STRATEGY.md](STRATEGY.md)
 
 ## Product surface
@@ -12,11 +12,22 @@ The default surface is a **conversation**, not an orchestration dashboard.
 | Left rail | Active **project** picker + chat list |
 | Header | `project / conversation` breadcrumb · contextual **Tickets** · inspector toggle · agent overflow |
 | Main | Transcript · **run summary** (durable outcomes) · composer |
-| Composer | **Workflow** select (Smart default) · Options · Send |
+| Composer | **Workflow** · **Proposer model** · **Reviewer model** · Options · Send |
 | Status bar | Branch control · path · **safety state** |
 | Right rail | **Changes** + **Status** only (collapsed by default; opens on patch) |
 
-## Workflow-first (composer) — D035
+## Ask / Plan composer — D038
+
+The composer is **Ask | Plan** plus one initial model.
+
+| Mode | After the primary reply |
+|------|-------------------------|
+| **Ask** | **Get reviewed** (pick reviewer on first use; later reuse last reviewer) |
+| **Plan** | **Get reviewed** and/or **Create tickets**, then **Execute** with an executor picker |
+
+Execute still isolates, tests, requires concrete file review, and waits for Apply. Round table remains a side door. Team recipes and Personas stay on the API but are hidden from first-party settings.
+
+## Workflow-first (composer) — D035 (engine / API)
 
 Users pick a **workflow**, not Ask/Plan/Execute labels.
 
@@ -24,7 +35,7 @@ Users pick a **workflow**, not Ask/Plan/Execute labels.
 |---------------|----------------|--------|
 | **Smart** | `auto` | Contextual |
 | **Quick Q&A** | `ask` | Read-only |
-| **Plan a change** | `plan` (+ plan review default) | Read-only |
+| **Plan a change** | `plan`; review offered after completion | Read-only |
 | **Ship carefully** | `execute` | Isolation · **required** review · **manual Apply** |
 | **Custom Team recipe** | `workflow` + `workflowId` | Isolation when write steps; review rules unchanged |
 
@@ -46,7 +57,8 @@ Legacy aliases still map to execute: `change`, `implement`, `full`, `fast`.
 ## Progressive disclosure
 
 - **Smart** is default; other built-in workflows always visible; custom recipes under Advanced group.
-- Per-run **Options** (clarify, second-agent reviews) are not global-only; Settings hold defaults.
+- Per-run **Options** holds clarification behavior. Reviewer choice is a first-class composer seat, not a hidden pre-run toggle.
+- **Run review** appears only after a reviewable proposer response has completed.
 - Pipeline stages appear only while a run is live (`live-stage`).
 - Run outcomes live on the **run summary** card, not only the transient stage indicator.
 - Force Apply appears **only** on apply conflict. Empty diff selection never means apply-all.
@@ -54,9 +66,20 @@ Legacy aliases still map to execute: `change`, `implement`, `full`, `fast`.
 ## Journey
 
 ```
-Ask → Plan → Approve → Execute (per ticket) → Review diff → Apply
-         ↘ optional Workflow recipes
+Ask → answer → optional Get reviewed
+Plan → prose → optional Get reviewed and/or Create tickets → Execute → concrete review → Apply
 ```
+
+## Proposer and reviewer seats — D037
+
+- Every conversation persists a proposer and optional reviewer selection.
+- Any enabled ACP profile can fill either seat. A selection may include a discovered model and reasoning level.
+- Changing the selection affects the next turn; switching back can resume the earlier compatible session within the same conversation epoch.
+- Proposer and reviewer sessions remain separate even when both dropdowns name the same model.
+- Read-only and read-write proposer sessions also remain separate; UI continuity never weakens filesystem posture.
+- Settings → Agents → **Load models** refreshes an ACP profile's model/reasoning catalog.
+- Ask and Plan finish before review is offered. Execute still requires its reviewer automatically because files, not prose, are the approval surface.
+- Get reviewed does not require a pre-selected reviewer; the client picks one at confirm time. Later reviews default to the conversation’s last reviewer.
 
 Ticket board states remain: **queued · in_progress · review · done · blocked** (empty columns hide dynamically).
 

@@ -5,6 +5,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Configurable model seats and post-response review
+
+- Conversation-level proposer and reviewer agent/model selectors in web and Flutter clients
+- Any enabled ACP profile may fill either seat; Grok/Codex remain defaults
+- Third-party ACP model selections are applied through advertised `session/set_config_option` ids instead of display-only catalog values
+- Ask, Plan, and Tickets finish first and expose an explicit reviewer action
+- File-changing Ship carefully runs retain mandatory concrete-state review and manual Apply
+- Sticky bindings include seat, agent/model launch fingerprint, access posture, and isolation cwd; compatible model variants can be resumed independently
+- Conversation/run persistence records exact selections and review checkpoint metadata
+- Active conversation epochs are protected from retention cleanup; the latest run/review action restores when reopening a native chat
+
 ### UX friction fix pass
 
 - Evidence report modal parses JSON correctly (no more empty `{}`)

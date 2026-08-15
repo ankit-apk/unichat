@@ -30,15 +30,19 @@ describe("builtin_recipes", () => {
   });
 
   it("quick qa maps to ask", () => {
-    const r = resolveRunInvocation({ recipeId: "builtin.quick_qa" });
+    const r = resolveRunInvocation({
+      recipeId: "builtin.quick_qa",
+      reviewAskWithSecondAgent: true,
+    });
     expect(r.mode).toBe("ask");
     expect(r.autoApply).toBe(false);
+    expect(r.reviewAskWithSecondAgent).toBe(false);
   });
 
-  it("plan change maps to plan with second-agent review default", () => {
+  it("plan change waits for the user to request a second opinion", () => {
     const r = resolveRunInvocation({ recipeId: "builtin.plan_change" });
     expect(r.mode).toBe("plan");
-    expect(r.reviewPlanWithSecondAgent).toBe(true);
+    expect(r.reviewPlanWithSecondAgent).toBe(false);
   });
 
   it("custom workflow id is custom source", () => {
@@ -49,6 +53,7 @@ describe("builtin_recipes", () => {
     expect(r.source).toBe("custom");
     expect(r.mode).toBe("workflow");
     expect(r.workflowId).toBe("wf_abc");
+    expect(r.reviewPlanWithSecondAgent).toBe(false);
   });
 
   it("recipeId builtin wins over conflicting workflowId (safety)", () => {

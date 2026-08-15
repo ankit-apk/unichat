@@ -73,6 +73,7 @@ class PlanTicketEntity extends Equatable {
     this.runId,
     this.dependsOn = const [],
     this.yields,
+    this.execution,
   });
 
   final String id;
@@ -86,6 +87,8 @@ class PlanTicketEntity extends Equatable {
   final String? runId;
   final List<String> dependsOn;
   final String? yields;
+  /// Certified snapshot-bound executor packet (Round Table tickets).
+  final Map<String, dynamic>? execution;
 
   PlanTicketEntity copyWith({
     String? id,
@@ -97,6 +100,7 @@ class PlanTicketEntity extends Equatable {
     String? runId,
     List<String>? dependsOn,
     String? yields,
+    Map<String, dynamic>? execution,
   }) {
     return PlanTicketEntity(
       id: id ?? this.id,
@@ -108,6 +112,7 @@ class PlanTicketEntity extends Equatable {
       runId: runId ?? this.runId,
       dependsOn: dependsOn ?? this.dependsOn,
       yields: yields ?? this.yields,
+      execution: execution ?? this.execution,
     );
   }
 
@@ -122,6 +127,7 @@ class PlanTicketEntity extends Equatable {
         runId,
         dependsOn,
         yields,
+        execution,
       ];
 }
 

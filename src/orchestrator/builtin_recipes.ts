@@ -143,7 +143,9 @@ function resolveBuiltin(
         skipReview: false,
         autoApply: false,
         reviewPlanWithSecondAgent: false,
-        reviewAskWithSecondAgent: input.reviewAskWithSecondAgent === true,
+        // Conversational replies finish first, then expose an explicit review
+        // action using the conversation's selected reviewer.
+        reviewAskWithSecondAgent: false,
         source: "builtin",
         label: def.name,
       };
@@ -153,7 +155,9 @@ function resolveBuiltin(
         mode: "plan",
         skipReview: false,
         autoApply: false,
-        reviewPlanWithSecondAgent: input.reviewPlanWithSecondAgent !== false,
+        // The proposer finishes first; the run card then offers the selected
+        // reviewer as an explicit second-opinion action.
+        reviewPlanWithSecondAgent: false,
         reviewAskWithSecondAgent: false,
         source: "builtin",
         label: def.name,
@@ -176,8 +180,8 @@ function resolveBuiltin(
         mode: "auto",
         skipReview: false,
         autoApply: false,
-        reviewPlanWithSecondAgent: input.reviewPlanWithSecondAgent !== false,
-        reviewAskWithSecondAgent: input.reviewAskWithSecondAgent === true,
+        reviewPlanWithSecondAgent: false,
+        reviewAskWithSecondAgent: false,
         source: "builtin",
         label: def.name,
       };
@@ -194,7 +198,7 @@ function resolveCustom(
     workflowId,
     skipReview: false,
     autoApply: input.bodyAutoApply ?? input.autoApplyDefault ?? false,
-    reviewPlanWithSecondAgent: input.reviewPlanWithSecondAgent !== false,
+    reviewPlanWithSecondAgent: input.reviewPlanWithSecondAgent === true,
     reviewAskWithSecondAgent: input.reviewAskWithSecondAgent === true,
     source: "custom",
     label: "Team recipe",
@@ -210,7 +214,7 @@ function resolveLegacyMode(
 ): ResolvedRunInvocation {
   const m = normalizeConversationMode(input.mode);
   const autoApply = input.bodyAutoApply ?? input.autoApplyDefault ?? false;
-  const reviewPlan = input.reviewPlanWithSecondAgent !== false;
+  const reviewPlan = input.reviewPlanWithSecondAgent === true;
   const reviewAsk = input.reviewAskWithSecondAgent === true;
 
   if (m === "workflow") {

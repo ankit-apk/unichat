@@ -9,13 +9,15 @@ let lastAwaitingRunId = null;
 let lastFailedRunId = null;
 let lastRetryStage = null;
 let lastAwaitingCyclesRunId = null;
+let lastReviewableRunId = null;
+let lastTicketRunId = null;
 let lastDiffRunId = null;
 let currentDiff = null;
 let selectedDiffPath = null;
 let currentPlan = null;
-let chatMode = "auto";
-/** Workflow-first selection: builtin.* or custom workflow id. */
-let chatRecipeId = "builtin.smart";
+let chatMode = "ask";
+/** Ask or Plan builtin, or a hidden custom workflow id. */
+let chatRecipeId = "builtin.quick_qa";
 /** @type {"draft"|"approved"|"changes_requested"|null} */
 let planApprovalStatus = null;
 let planRunIds = new Set();
@@ -27,6 +29,8 @@ let processDismissed = false;
 let processEvents = [];
 let running = false;
 let appSettings = null;
+let proposerSelection = null;
+let reviewerSelection = null;
 let settingsDirty = false;
 /** Folder for the active chat (conversation root or remembered default). */
 let activeFolder = "";
@@ -67,7 +71,7 @@ const BUILTIN_AGENTS_FALLBACK = [
     name: "Codex CLI (ACP)",
     source: "builtin",
     enabled: true,
-    rolesAllowed: ["reviewer"],
+    rolesAllowed: ["primary", "reviewer"],
     command: "codex-acp",
     args: [],
     configDefaults: {},
@@ -111,6 +115,7 @@ const CHAT_KINDS = new Set([
   "apply_conflict",
   "quarantined",
   "session_reset",
+  "review_reply",
 ]);
 
 const PIPELINE_KINDS = new Set([
@@ -451,8 +456,10 @@ function isChatEvent(ev) {
 
 function roleLabel(ev) {
   if (ev.actor === "user" || ev.kind === "user_prompt") return "You";
+  if (ev.kind === "review_reply")
+    return ev.payload?.agentName || "Reviewer";
   if (ev.kind === "final_reply" || ev.kind === "draft_reply") {
-    return "UniChat";
+    return ev.payload?.agentName || "Proposer";
   }
   if (ev.kind === "failed") return "Error";
   if (ev.kind === "awaiting_more_cycles") return "Needs your approval";
@@ -463,6 +470,7 @@ function bubbleClass(ev) {
   if (ev.actor === "user" || ev.kind === "user_prompt") return "msg user";
   if (ev.kind === "final_reply" || ev.kind === "draft_reply")
     return "msg agent grok";
+  if (ev.kind === "review_reply") return "msg agent codex";
   if (ev.kind === "failed") return "msg system error";
   if (ev.kind === "awaiting_more_cycles") return "msg system";
   return "msg system";
@@ -492,34 +500,39 @@ function appendChatBubble(root, ev, { scroll = true } = {}) {
 function setEmptyTimeline(root) {
   const wfs = appSettings?.workflows || [];
   const hasCast = (appSettings?.personas || []).length > 0;
-  const recipeChip = wfs.length
-    ? `<button type="button" class="empty-suggestion" data-recipe="${escapeHtml(wfs[0].id)}" data-suggestion="">Workflow: ${escapeHtml(wfs[0].name)}</button>`
-    : `<button type="button" class="empty-suggestion" data-open-settings="workflows">Add a team recipe</button>`;
-  const castChip = hasCast
-    ? ""
-    : `<button type="button" class="empty-suggestion" data-open-settings="personas">Create personas</button>`;
+  const projectDisplay = activeFolder ? activeFolder.split("/").filter(Boolean).slice(-2).join("/") : "No project selected";
+  
   root.innerHTML = `
     <div class="timeline-empty">
-      <div class="empty-icon">✦</div>
-      <h3>Start a chat</h3>
-      <p>Pick a <strong>workflow</strong>, type a message, send. Code-changing recipes stay isolated until you Apply.</p>
-      <div class="empty-suggestions">
-        <button type="button" class="empty-suggestion" data-recipe="builtin.quick_qa" data-suggestion="Explain how this project is structured">Quick Q&amp;A</button>
-        <button type="button" class="empty-suggestion" data-recipe="builtin.plan_change" data-suggestion="Make a plan for ">Plan a change</button>
-        <button type="button" class="empty-suggestion" data-recipe="builtin.ship_carefully" data-suggestion="">Ship carefully</button>
-        <button type="button" class="empty-suggestion" data-recipe="builtin.smart" data-suggestion="Investigate a bug in ">Smart</button>
-        ${recipeChip}
-        ${castChip}
+      <div class="empty-hero">
+        <div class="empty-icon-glow">
+          <div class="empty-icon">✦</div>
+        </div>
+        <h3>What would you like to build?</h3>
+        <p class="empty-subtitle">Isolated ACP multi-agent workflow. Safe edits, concrete state review, journaled apply.</p>
+        <div class="empty-project-pill" title="${escapeHtml(activeFolder || 'Set workspace folder')}">
+          <span class="project-pill-dot">●</span>
+          <span class="project-pill-text">${escapeHtml(projectDisplay)}</span>
+        </div>
+      </div>
+      <div class="empty-card-grid">
+        <div class="empty-card" data-recipe="builtin.quick_qa" data-suggestion="Explain how this project is structured and its main entrypoints.">
+          <div class="empty-card-icon">💬</div>
+          <div class="empty-card-body">
+            <strong>Ask</strong>
+            <span>Understand architecture, trace call flows, or ask technical questions.</span>
+          </div>
+        </div>
+        <div class="empty-card" data-recipe="builtin.plan_change" data-suggestion="Make a plan for ">
+          <div class="empty-card-icon">📋</div>
+          <div class="empty-card-body">
+            <strong>Plan</strong>
+            <span>Write a human plan first. Create tickets and Execute when you are ready.</span>
+          </div>
+        </div>
       </div>
     </div>
   `;
-  root.querySelectorAll("[data-open-settings]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const section = button.getAttribute("data-open-settings") || "personas";
-      showView("settings");
-      showSettingsSection(section);
-    });
-  });
   root.querySelectorAll("[data-suggestion]").forEach((button) => {
     button.addEventListener("click", () => {
       const mode = button.dataset.mode;
@@ -539,14 +552,6 @@ function setEmptyTimeline(root) {
         syncModeFromRecipe(chatRecipeId);
         updateComposerChrome(chatMode);
         syncSessionTabs(chatMode);
-      }
-      if (
-        (recipe === "builtin.ship_carefully" || mode === "execute") &&
-        currentPlan?.tickets?.length
-      ) {
-        $("prompt").value = "Execute the next queued ticket from the board.";
-        sendPrompt({ recipeId: "builtin.ship_carefully" });
-        return;
       }
       if (recipe && !String(recipe).startsWith("builtin.")) {
         $("prompt").value =
@@ -786,25 +791,19 @@ async function loadSettingsIntoForm() {
   $("set-test-cmd").value = p.defaultTestCommand || "";
   $("set-auto-apply").checked = !!p.autoApplyDefault;
   $("set-max-rounds").value = String(p.maxRounds ?? 5);
-  if ($("set-default-mode"))
-    $("set-default-mode").value = normalizeMode(p.defaultMode || "auto");
-  if ($("set-skip-review"))
-    $("set-skip-review").checked = !!p.skipReviewDefault;
+  if ($("set-default-mode")) {
+    const mode = normalizeMode(p.defaultMode || "ask");
+    $("set-default-mode").value = mode === "plan" ? "plan" : "ask";
+  }
   if ($("set-auto-approve-perms"))
     $("set-auto-approve-perms").checked = !!p.autoApprovePermissions;
   if ($("set-notification-sounds"))
     $("set-notification-sounds").checked = p.notificationSounds !== false;
   if ($("set-clarify-first"))
     $("set-clarify-first").checked = !!p.clarifyFirst;
-  if ($("set-review-plan"))
-    $("set-review-plan").checked = !!p.reviewPlanWithSecondAgent;
   if ($("opt-clarify")) $("opt-clarify").checked = !!p.clarifyFirst;
-  if ($("opt-plan-review"))
-    $("opt-plan-review").checked = p.reviewPlanWithSecondAgent !== false;
-  if ($("opt-ask-review"))
-    $("opt-ask-review").checked = !!p.reviewAskWithSecondAgent;
   if (!currentConversationId && $("chat-mode")) {
-    $("chat-mode").value = normalizeMode(p.defaultMode || "auto");
+    $("chat-mode").value = normalizeMode(p.defaultMode || "ask") === "plan" ? "plan" : "ask";
     chatMode = $("chat-mode").value;
   }
   renderAgentContext(null);
@@ -1003,13 +1002,11 @@ function fillPipelineSelects() {
       .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
       .join("");
   }
-  reviewer.innerHTML =
-    `<option value="">None — skip review</option>` +
-    enabled
-      .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
-      .join("");
+  reviewer.innerHTML = enabled
+    .map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
+    .join("");
   editor.value = appSettings.pipeline.editorAgentId;
-  reviewer.value = appSettings.pipeline.reviewerAgentId || "";
+  reviewer.value = appSettings.pipeline.reviewerAgentId || enabled[0]?.id || "";
 }
 
 function markDirty() {
@@ -1052,13 +1049,13 @@ function collectSettingsFromForm() {
       defaultBaselineMode: $("set-baseline").value,
       defaultFolder: folder,
       defaultMode: normalizeMode($("set-default-mode")?.value || "auto"),
-      skipReviewDefault: !!$("set-skip-review")?.checked,
+      skipReviewDefault: false,
       autoApprovePermissions: !!$("set-auto-approve-perms")?.checked,
       notificationSounds: $("set-notification-sounds")
         ? !!$("set-notification-sounds").checked
         : true,
       clarifyFirst: !!$("set-clarify-first")?.checked,
-      reviewPlanWithSecondAgent: !!$("set-review-plan")?.checked,
+      reviewPlanWithSecondAgent: false,
       defaultWorkflowId: $("chat-workflow")?.value || null,
     },
     agents,
@@ -1578,54 +1575,251 @@ function fillWorkflowSelect() {
   }
   updateComposerChrome(chatMode);
   updateComposerCastStrip();
+  fillSeatSelects();
+}
+
+function seatValue(selection) {
+  if (!selection?.agentId) return "";
+  return JSON.stringify({
+    agentId: selection.agentId,
+    model: selection.model || undefined,
+  });
+}
+
+function parseSeatValue(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed?.agentId
+      ? { agentId: String(parsed.agentId), model: parsed.model || undefined }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function seatChoices() {
+  const choices = [];
+  for (const agent of appSettings?.agents || []) {
+    if (!agent.enabled) continue;
+    const configured = agent.configDefaults?.model || "";
+    const catalog = Array.isArray(agent.catalog?.models)
+      ? agent.catalog.models
+      : [];
+    const models = [...catalog];
+    if (configured && !models.some((model) => model.id === configured)) {
+      models.unshift({ id: configured, name: configured });
+    }
+    if (!models.length) {
+      choices.push({
+        selection: { agentId: agent.id, model: configured || undefined },
+        label: configured ? `${agent.name} · ${configured}` : agent.name,
+      });
+      continue;
+    }
+    for (const model of models) {
+      choices.push({
+        selection: { agentId: agent.id, model: model.id },
+        label: `${agent.name} · ${model.name || model.id}`,
+      });
+    }
+  }
+  return choices;
+}
+
+function fillSeatSelectElement(select, desired) {
+  if (!select) return;
+  const choices = seatChoices();
+  if (!choices.length) return;
+  select.innerHTML = "";
+  for (const choice of choices) {
+    const option = document.createElement("option");
+    option.value = seatValue(choice.selection);
+    option.textContent = choice.label;
+    select.appendChild(option);
+  }
+  const exact = choices.find(
+    (choice) =>
+      choice.selection.agentId === desired?.agentId &&
+      (!desired?.model || choice.selection.model === desired.model),
+  );
+  const byAgent = choices.find(
+    (choice) => choice.selection.agentId === desired?.agentId,
+  );
+  select.value = seatValue((exact || byAgent || choices[0]).selection);
+}
+
+function pickSeat(opts) {
+  const modal = $("seat-pick-modal");
+  const primary = $("seat-pick-primary");
+  const secondary = $("seat-pick-secondary");
+  const secondaryWrap = $("seat-pick-secondary-wrap");
+  if (!modal || !primary) {
+    return Promise.resolve({
+      primary: opts.initial || proposerSelection,
+      secondary: opts.secondaryInitial || reviewerSelection,
+    });
+  }
+  $("seat-pick-title").textContent = opts.title || "Choose a model";
+  $("seat-pick-detail").textContent = opts.detail || "";
+  $("seat-pick-primary-label").textContent = opts.primaryLabel || "Model";
+  $("seat-pick-confirm").textContent = opts.confirmLabel || "Continue";
+  fillSeatSelectElement(primary, opts.initial || proposerSelection);
+  if (opts.includeSecondary) {
+    secondaryWrap.hidden = false;
+    fillSeatSelectElement(
+      secondary,
+      opts.secondaryInitial || reviewerSelection || opts.initial,
+    );
+  } else if (secondaryWrap) {
+    secondaryWrap.hidden = true;
+  }
+  modal.hidden = false;
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      modal.hidden = true;
+      $("seat-pick-confirm").onclick = null;
+      $("seat-pick-cancel").onclick = null;
+      resolve(value);
+    };
+    $("seat-pick-confirm").onclick = () => {
+      finish({
+        primary: parseSeatValue(primary.value),
+        secondary: opts.includeSecondary
+          ? parseSeatValue(secondary?.value)
+          : null,
+      });
+    };
+    $("seat-pick-cancel").onclick = () => finish(null);
+  });
+}
+
+function planTicketsReady(plan) {
+  return Boolean(
+    plan?.tickets?.some(
+      (t) =>
+        t.execution &&
+        Array.isArray(t.execution.fileChanges) &&
+        t.execution.fileChanges.length > 0,
+    ),
+  );
+}
+
+function fillSeatSelects(preferred = {}) {
+  if (!appSettings) return;
+  const choices = seatChoices();
+  if (!choices.length) return;
+  const defaults = {
+    proposer:
+      preferred.proposer ||
+      proposerSelection || {
+        agentId: appSettings.pipeline.editorAgentId || choices[0].selection.agentId,
+      },
+    reviewer:
+      preferred.reviewer ||
+      reviewerSelection || {
+        agentId:
+          appSettings.pipeline.reviewerAgentId || choices[0].selection.agentId,
+      },
+  };
+  for (const [id, key] of [
+    ["chat-proposer", "proposer"],
+    ["chat-reviewer", "reviewer"],
+  ]) {
+    const select = $(id);
+    if (!select) continue;
+    select.innerHTML = "";
+    for (const choice of choices) {
+      const option = document.createElement("option");
+      option.value = seatValue(choice.selection);
+      option.textContent = choice.label;
+      select.appendChild(option);
+    }
+    const desired = defaults[key];
+    const exact = choices.find(
+      (choice) =>
+        choice.selection.agentId === desired?.agentId &&
+        (!desired?.model || choice.selection.model === desired.model),
+    );
+    const byAgent = choices.find(
+      (choice) => choice.selection.agentId === desired?.agentId,
+    );
+    select.value = seatValue((exact || byAgent || choices[0]).selection);
+  }
+  proposerSelection = parseSeatValue($("chat-proposer")?.value);
+  reviewerSelection = parseSeatValue($("chat-reviewer")?.value);
+  updateModelPillDisplay();
+}
+
+function formatSeatShortLabel(label, fallback) {
+  if (!label) return fallback;
+  const str = String(label).trim();
+  if (/grok/i.test(str)) {
+    const version = str.match(/(\d+\.\d+)/);
+    return version ? `Grok ${version[1]}` : "Grok";
+  }
+  if (/codex/i.test(str)) {
+    return "Codex";
+  }
+  if (/claude/i.test(str)) {
+    return "Claude";
+  }
+  if (/gemini/i.test(str)) {
+    return "Gemini";
+  }
+  const parts = str.split(/[·•\-]/);
+  return parts[0].trim().slice(0, 14) || fallback;
+}
+
+function updateModelPillDisplay() {
+  const pSelect = $("chat-proposer");
+  const rSelect = $("chat-reviewer");
+  const pText = $("model-proposer-pill-text");
+  const rText = $("model-reviewer-pill-text");
+  if (pText && pSelect) {
+    const opt = pSelect.selectedOptions?.[0]?.textContent || pSelect.value;
+    pText.textContent = formatSeatShortLabel(opt, "Proposer");
+  }
+  if (rText && rSelect) {
+    const opt = rSelect.selectedOptions?.[0]?.textContent || rSelect.value;
+    rText.textContent = formatSeatShortLabel(opt, "Reviewer");
+  }
 }
 
 function fillRecipeSelect() {
   const sel = $("chat-recipe");
   if (!sel) return;
-  const prev = sel.value || chatRecipeId || "builtin.smart";
-  const wfs = appSettings?.workflows || [];
-  const customOpts = wfs
-    .map(
-      (w) =>
-        `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (custom)</option>`,
-    )
-    .join("");
+  const prev = sel.value || chatRecipeId || "builtin.quick_qa";
   sel.innerHTML =
-    `<option value="builtin.smart">Smart</option>` +
-    `<option value="builtin.quick_qa">Quick Q&A</option>` +
-    `<option value="builtin.plan_change">Plan a change</option>` +
-    `<option value="builtin.ship_carefully">Ship carefully</option>` +
-    (customOpts
-      ? `<optgroup label="Advanced — Team recipes">${customOpts}</optgroup>`
-      : "");
-  if (prev && [...sel.options].some((o) => o.value === prev)) {
-    sel.value = prev;
-    chatRecipeId = prev;
+    `<option value="builtin.quick_qa">Ask</option>` +
+    `<option value="builtin.plan_change">Plan</option>`;
+  if (prev === "builtin.plan_change") {
+    sel.value = "builtin.plan_change";
+    chatRecipeId = "builtin.plan_change";
   } else {
-    sel.value = "builtin.smart";
-    chatRecipeId = "builtin.smart";
+    sel.value = "builtin.quick_qa";
+    chatRecipeId = "builtin.quick_qa";
   }
   syncModeFromRecipe(chatRecipeId);
 }
 
 function syncModeFromRecipe(recipeId) {
   const id = (recipeId || "").trim();
-  chatRecipeId = id || "builtin.smart";
+  chatRecipeId = id || "builtin.quick_qa";
   if (id.startsWith("builtin.")) {
     if ($("chat-workflow")) $("chat-workflow").value = "";
     const map = {
-      "builtin.smart": "auto",
+      "builtin.smart": "ask",
       "builtin.quick_qa": "ask",
       "builtin.plan_change": "plan",
       "builtin.ship_carefully": "execute",
     };
-    chatMode = map[id] || "auto";
+    chatMode = map[id] || "ask";
   } else if (id) {
     chatMode = "workflow";
     if ($("chat-workflow")) $("chat-workflow").value = id;
   } else {
-    chatMode = "auto";
+    chatMode = "ask";
   }
   if ($("chat-mode")) $("chat-mode").value = chatMode;
 }
@@ -1633,11 +1827,10 @@ function syncModeFromRecipe(recipeId) {
 function recipeIdFromMode(mode, workflowId) {
   if (workflowId) return workflowId;
   const m = normalizeMode(mode);
-  if (m === "ask") return "builtin.quick_qa";
   if (m === "plan") return "builtin.plan_change";
   if (m === "execute") return "builtin.ship_carefully";
-  if (m === "workflow") return workflowId || "builtin.smart";
-  return "builtin.smart";
+  if (m === "workflow") return workflowId || "builtin.quick_qa";
+  return "builtin.quick_qa";
 }
 
 function updateComposerCastStrip() {
@@ -1646,10 +1839,8 @@ function updateComposerCastStrip() {
   const id = ($("chat-recipe")?.value || chatRecipeId || "").trim();
   if (id.startsWith("builtin.") || !id) {
     const hints = {
-      "builtin.smart": "Smart · auto-routes each message",
-      "builtin.quick_qa": "Quick Q&A · read-only",
-      "builtin.plan_change": "Plan a change · tickets · read-only",
-      "builtin.ship_carefully": "Ship carefully · isolation · review · Apply",
+      "builtin.quick_qa": "Ask · read-only",
+      "builtin.plan_change": "Plan · prose first · tickets on request",
     };
     strip.textContent = hints[id] || "";
     strip.hidden = !strip.textContent;
@@ -1680,22 +1871,6 @@ function normalizeMode(m) {
 function updateComposerChrome(mode) {
   const m = normalizeMode(mode || chatMode || "auto");
   updateComposerCastStrip();
-  const planWrap = $("opt-plan-review-wrap");
-  const askWrap = $("opt-ask-review-wrap");
-  if (planWrap)
-    planWrap.hidden = !(
-      m === "plan" ||
-      m === "auto" ||
-      chatRecipeId === "builtin.plan_change" ||
-      chatRecipeId === "builtin.smart"
-    );
-  if (askWrap)
-    askWrap.hidden = !(
-      m === "ask" ||
-      m === "auto" ||
-      chatRecipeId === "builtin.quick_qa" ||
-      chatRecipeId === "builtin.smart"
-    );
   updateSafetyState(m, null, running);
 }
 
@@ -1758,6 +1933,8 @@ function setRunActionVisibility(opts) {
     "btn-approve-plan": opts.approvePlan,
     "btn-request-plan-changes": opts.requestChanges,
     "btn-execute-next": opts.executeNext,
+    "btn-review-response": opts.reviewResponse,
+    "btn-create-tickets": opts.createTickets,
     "btn-diff": opts.reviewChanges,
     "btn-apply": opts.apply,
     "btn-force-apply": opts.forceApply,
@@ -2309,6 +2486,7 @@ async function probeAgent(id) {
     if (data.settings) appSettings = ensureAgents(data.settings);
     renderAgentCards();
     fillPipelineSelects();
+    fillSeatSelects();
     const n = data.catalog?.models?.length ?? 0;
     $("settings-status").textContent = data.ok
       ? `Probe ok: ${id}${n ? ` · ${n} model(s)` : ""}`
@@ -2326,6 +2504,7 @@ async function refreshModels(id) {
     if (data.settings) appSettings = ensureAgents(data.settings);
     renderAgentCards();
     fillPipelineSelects();
+    fillSeatSelects();
     const n = data.catalog?.models?.length ?? 0;
     $("settings-status").textContent = data.ok
       ? `Loaded ${n} model(s) for ${id}`
@@ -2427,6 +2606,12 @@ async function selectConversation(id) {
   // Conversation keeps its own project path; no re-prompt.
   if (rootPath) setActiveFolder(rootPath, { persistLocal: true });
   if (data.agentContext) renderAgentContext(data.agentContext);
+  proposerSelection = data.conversation.proposer || null;
+  reviewerSelection = data.conversation.reviewer || null;
+  fillSeatSelects({
+    proposer: data.conversation.proposer,
+    reviewer: data.conversation.reviewer,
+  });
   if (data.conversation.mode && $("chat-mode")) {
     const nm = normalizeMode(data.conversation.mode);
     // Ensure contextual options visible before setting value
@@ -2457,8 +2642,25 @@ async function selectConversation(id) {
   lastFailedRunId = null;
   lastRetryStage = null;
   lastAwaitingCyclesRunId = null;
+  lastReviewableRunId = null;
+  lastTicketRunId = null;
   lastDiffRunId = null;
   for (const r of data.runs) {
+    if (
+      !lastReviewableRunId &&
+      r.state === "completed" &&
+      r.checkpoint?.lastEditorText
+    ) {
+      lastReviewableRunId = r.id;
+    }
+    if (
+      !lastTicketRunId &&
+      r.state === "completed" &&
+      r.taskContext?.mode === "plan" &&
+      r.checkpoint?.lastEditorText
+    ) {
+      lastTicketRunId = r.id;
+    }
     if (r.state === "awaiting_approval" && !lastAwaitingRunId) lastAwaitingRunId = r.id;
     if (r.state === "awaiting_more_cycles" && !lastAwaitingCyclesRunId) {
       lastAwaitingCyclesRunId = r.id;
@@ -2508,6 +2710,7 @@ $("btn-new").onclick = () => {
   lastFailedRunId = null;
   lastRetryStage = null;
   lastAwaitingCyclesRunId = null;
+  lastReviewableRunId = null;
   lastDiffRunId = null;
   currentDiff = null;
   selectedDiffPath = null;
@@ -2528,10 +2731,14 @@ $("btn-new").onclick = () => {
   setEmptyTimeline($("timeline"));
   renderTicketBoard(null);
   renderRunSummary([], []);
+  proposerSelection = null;
+  reviewerSelection = null;
+  fillSeatSelects();
   setRunActionVisibility({
     approvePlan: false,
     requestChanges: false,
     executeNext: false,
+    reviewResponse: false,
     reviewChanges: false,
     apply: false,
     forceApply: false,
@@ -2579,7 +2786,7 @@ document.querySelectorAll(".settings-nav").forEach((btn) => {
 
 $("btn-settings-save").onclick = () => saveSettings();
 
-["set-folder", "set-baseline", "set-test-cmd", "set-auto-apply", "set-editor", "set-reviewer", "set-max-rounds", "set-default-mode", "set-skip-review", "set-auto-approve-perms"].forEach((id) => {
+["set-folder", "set-baseline", "set-test-cmd", "set-auto-apply", "set-editor", "set-reviewer", "set-max-rounds", "set-default-mode", "set-auto-approve-perms"].forEach((id) => {
   const el = $(id);
   if (!el) return;
   el.addEventListener("change", markDirty);
@@ -2636,14 +2843,38 @@ $("btn-explain-diff")?.addEventListener("click", () => {
   }
   sendPrompt({ mode: "ask" });
 });
-$("btn-implement-next")?.addEventListener("click", () => {
-  closeTicketsModal();
+async function startExecuteFromTickets() {
+  const picked = await pickSeat({
+    title: "Execute ticket",
+    detail:
+      "The executor writes in isolation. A concrete reviewer still checks the patch before Apply.",
+    primaryLabel: "Executor",
+    confirmLabel: "Execute",
+    initial: proposerSelection,
+    includeSecondary: true,
+    secondaryInitial: reviewerSelection,
+  });
+  if (!picked?.primary || !picked.secondary) return;
+  proposerSelection = picked.primary;
+  reviewerSelection = picked.secondary;
+  fillSeatSelects({
+    proposer: proposerSelection,
+    reviewer: reviewerSelection,
+  });
   chatMode = "execute";
   if ($("chat-mode")) $("chat-mode").value = "execute";
   syncSessionTabs("execute");
-  renderAgentContext(agentContext);
   $("prompt").value = "Execute the next queued ticket from the board.";
-  sendPrompt({ mode: "execute" });
+  sendPrompt({
+    mode: "execute",
+    proposer: proposerSelection,
+    reviewer: reviewerSelection,
+  });
+}
+
+$("btn-implement-next")?.addEventListener("click", () => {
+  closeTicketsModal();
+  startExecuteFromTickets();
 });
 
 $("btn-approve-plan")?.addEventListener("click", () => approvePlan("approve"));
@@ -2654,11 +2885,7 @@ $("btn-approve-plan-modal")?.addEventListener("click", () =>
   approvePlan("approve"),
 );
 $("btn-execute-next")?.addEventListener("click", () => {
-  chatMode = "execute";
-  if ($("chat-mode")) $("chat-mode").value = "execute";
-  syncSessionTabs("execute");
-  $("prompt").value = "Execute the next queued ticket from the board.";
-  sendPrompt({ mode: "execute" });
+  startExecuteFromTickets();
 });
 
 $("btn-tickets")?.addEventListener("click", () => openTicketsModal());
@@ -2698,14 +2925,33 @@ async function sendPrompt(extra = {}) {
     extra.recipeId ||
     ($("chat-recipe")?.value || "").trim() ||
     chatRecipeId ||
-    "builtin.smart";
-  syncModeFromRecipe(selectedRecipe);
-  const selectedWorkflowId = selectedRecipe.startsWith("builtin.")
-    ? ""
-    : selectedRecipe;
-  const effectiveMode = selectedWorkflowId
-    ? "workflow"
-    : normalizeMode(chatMode);
+    "builtin.quick_qa";
+  if (!extra.mode) syncModeFromRecipe(selectedRecipe);
+  const selectedWorkflowId =
+    extra.mode === "execute"
+      ? ""
+      : selectedRecipe.startsWith("builtin.")
+        ? ""
+        : selectedRecipe;
+  const effectiveMode = extra.mode
+    ? extra.mode
+    : selectedWorkflowId
+      ? "workflow"
+      : normalizeMode(chatMode);
+  proposerSelection =
+    extra.proposer || parseSeatValue($("chat-proposer")?.value);
+  reviewerSelection =
+    extra.reviewer !== undefined
+      ? extra.reviewer
+      : parseSeatValue($("chat-reviewer")?.value);
+  if (!proposerSelection) {
+    $("status").textContent = "Choose a model";
+    return;
+  }
+  if (effectiveMode === "execute" && !reviewerSelection) {
+    $("status").textContent = "Execute requires a concrete reviewer";
+    return;
+  }
 
   // Persist cast/workflow edits before the server loads settings for the run
   if (settingsDirty) {
@@ -2796,17 +3042,13 @@ async function sendPrompt(extra = {}) {
         clarifyFirst: !!(
           $("opt-clarify")?.checked ?? appSettings?.pipeline?.clarifyFirst
         ),
-        reviewPlanWithSecondAgent: !!(
-          $("opt-plan-review")?.checked ??
-          appSettings?.pipeline?.reviewPlanWithSecondAgent !== false
-        ),
-        reviewAskWithSecondAgent: !!(
-          $("opt-ask-review")?.checked ??
-          appSettings?.pipeline?.reviewAskWithSecondAgent
-        ),
-        recipeId: selectedRecipe,
+        reviewPlanWithSecondAgent: false,
+        reviewAskWithSecondAgent: false,
+        recipeId: selectedWorkflowId ? selectedRecipe : undefined,
         workflowId: selectedWorkflowId || undefined,
         mode: effectiveMode,
+        proposer: proposerSelection,
+        reviewer: reviewerSelection,
       }),
     });
 
@@ -3111,34 +3353,64 @@ function renderRunSummary(runs = [], events = []) {
     }
   }
 
-  card.hidden = false;
-  if ($("btn-show-process"))
-    $("btn-show-process").hidden = processEvents.length === 0;
-
   const conflict =
     (run.state === "failed" || run.state === "quarantined") &&
     /conflict/i.test(run.error || "");
   const hasPatch = Boolean(run.patchBundlePath) && changeCount > 0;
   const awaiting =
     run.state === "awaiting_approval" || outcome === "changes_ready";
+  const isPlanMode =
+    run.taskContext?.mode === "plan" || run.taskContext?.mode === "tickets";
   const draftPlan =
+    isPlanMode &&
     currentPlan?.tickets?.length &&
     (currentPlan.approvalStatus || "draft") !== "approved";
-  const approvedPlan =
-    currentPlan?.tickets?.length && currentPlan.approvalStatus === "approved";
+  const runMode = run.taskContext?.mode;
+  const canReviewResponse = Boolean(
+    run &&
+    run.state === "completed" &&
+    run.checkpoint?.lastEditorText &&
+    (runMode === "ask" || runMode === "plan" || runMode === "tickets") &&
+    (outcome === "answered" || outcome === "no_changes" || !awaiting),
+  );
+  const canCreateTickets = Boolean(
+    run &&
+    run.state === "completed" &&
+    runMode === "plan" &&
+    run.checkpoint?.lastEditorText,
+  );
+  lastReviewableRunId = canReviewResponse ? run.id : lastReviewableRunId;
+  lastTicketRunId = canCreateTickets ? run.id : lastTicketRunId;
+  if ($("btn-review-response")) {
+    $("btn-review-response").textContent = "Get reviewed";
+  }
+
+  const isFailed =
+    run.state === "failed" ||
+    run.state === "quarantined" ||
+    run.state === "awaiting_permission";
+  const needsMoreCycles = run.state === "awaiting_more_cycles";
+  const canExecuteTickets = planTicketsReady(currentPlan);
+
+  const shouldShow = Boolean(
+    awaiting || (hasPatch && run.state !== "completed") || conflict || isFailed || needsMoreCycles || canReviewResponse || canCreateTickets || canExecuteTickets,
+  );
+
+  card.hidden = !shouldShow;
+  if ($("btn-show-process"))
+    $("btn-show-process").hidden = processEvents.length === 0;
 
   setRunActionVisibility({
-    approvePlan: Boolean(draftPlan),
-    requestChanges: Boolean(draftPlan),
-    executeNext: Boolean(currentPlan?.tickets?.length && (approvedPlan || draftPlan)),
+    approvePlan: false,
+    requestChanges: false,
+    executeNext: canExecuteTickets,
+    reviewResponse: canReviewResponse,
+    createTickets: canCreateTickets,
     reviewChanges: hasPatch || awaiting,
     apply: awaiting,
     forceApply: conflict,
-    retry:
-      run.state === "failed" ||
-      run.state === "quarantined" ||
-      run.state === "awaiting_permission",
-    continueReview: run.state === "awaiting_more_cycles",
+    retry: isFailed,
+    continueReview: needsMoreCycles,
   });
   updateSafetyState(mode, run, false);
   updateComposerChrome(mode);
@@ -3375,6 +3647,83 @@ $("prompt")?.addEventListener("input", autoGrowPrompt);
 
 $("btn-apply") &&
   ($("btn-apply").onclick = () => applyRun(undefined, false));
+
+$("btn-review-response")?.addEventListener("click", async () => {
+  if (!lastReviewableRunId || running) return;
+  const picked = await pickSeat({
+    title: "Get reviewed",
+    detail: reviewerSelection
+      ? "Last reviewer is selected. Change it before confirming if you want a different model."
+      : "Pick a reviewer for this answer.",
+    primaryLabel: "Reviewer",
+    confirmLabel: "Review",
+    initial: reviewerSelection || proposerSelection,
+  });
+  if (!picked?.primary) return;
+  reviewerSelection = picked.primary;
+  fillSeatSelects({
+    proposer: proposerSelection,
+    reviewer: reviewerSelection,
+  });
+  running = true;
+  $("btn-review-response").disabled = true;
+  $("btn-run").disabled = true;
+  setStatus("Reviewer is reading the response…");
+  updateProcessUI(true);
+  try {
+    const res = await fetch(
+      `/api/runs/${encodeURIComponent(lastReviewableRunId)}/review`,
+      {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ reviewer: reviewerSelection }),
+      },
+    );
+    if (!res.ok && !(res.headers.get("content-type") || "").includes("ndjson")) {
+      const error = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(error.error || res.statusText);
+    }
+    await consumeRunStream(res, $("timeline"));
+  } catch (error) {
+    setStatus(String(error.message || error));
+  } finally {
+    running = false;
+    $("btn-run").disabled = false;
+    updateProcessUI(false);
+    if (currentConversationId) await selectConversation(currentConversationId);
+  }
+});
+
+$("btn-create-tickets")?.addEventListener("click", async () => {
+  if (!lastTicketRunId || running) return;
+  running = true;
+  $("btn-create-tickets").disabled = true;
+  $("btn-run").disabled = true;
+  setStatus("Creating executor tickets…");
+  updateProcessUI(true);
+  try {
+    const res = await fetch(
+      `/api/runs/${encodeURIComponent(lastTicketRunId)}/tickets`,
+      {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ proposer: proposerSelection }),
+      },
+    );
+    if (!res.ok && !(res.headers.get("content-type") || "").includes("ndjson")) {
+      const error = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(error.error || res.statusText);
+    }
+    await consumeRunStream(res, $("timeline"));
+  } catch (error) {
+    setStatus(String(error.message || error));
+  } finally {
+    running = false;
+    $("btn-run").disabled = false;
+    updateProcessUI(false);
+    if (currentConversationId) await selectConversation(currentConversationId);
+  }
+});
 
 $("btn-force-apply")?.addEventListener("click", () => {
   // Force only for conflict recovery — never empty-selection apply-all
@@ -3730,7 +4079,7 @@ function notifyForRun(run) {
     run.state === "completed"
   ) {
     playNotifyTone("done");
-    setLiveStage(statusForRun(run), "done", null);
+    hideLiveStageIdle();
   }
 }
 
@@ -4159,6 +4508,36 @@ $("chat-folder")?.addEventListener("change", () => {
   const f = ($("chat-folder")?.value || "").trim();
   if (f) setActiveFolder(f, { persistLocal: true, syncInputs: false });
   refreshGitStatus();
+});
+$("chat-proposer")?.addEventListener("change", () => {
+  proposerSelection = parseSeatValue($("chat-proposer").value);
+  updateModelPillDisplay();
+});
+$("chat-reviewer")?.addEventListener("change", () => {
+  reviewerSelection = parseSeatValue($("chat-reviewer").value);
+  updateModelPillDisplay();
+  if ($("btn-review-response") && lastReviewableRunId) {
+    const label = $("chat-reviewer").selectedOptions?.[0]?.textContent;
+    $("btn-review-response").textContent = label
+      ? `Review with ${label}`
+      : "Run review";
+  }
+});
+
+// Auto-close popovers when clicking outside
+document.addEventListener("click", (e) => {
+  const modelPicker = $("model-picker-details");
+  if (modelPicker && modelPicker.open && !modelPicker.contains(e.target)) {
+    modelPicker.open = false;
+  }
+  const composerMore = $("composer-more");
+  if (composerMore && composerMore.open && !composerMore.contains(e.target)) {
+    composerMore.open = false;
+  }
+  const convMenu = document.querySelector(".conversation-menu");
+  if (convMenu && convMenu.open && !convMenu.contains(e.target)) {
+    convMenu.open = false;
+  }
 });
 
 async function bootstrapWorkspaceFolder() {

@@ -15,6 +15,9 @@ class RunSummaryCard extends StatelessWidget {
     required this.onApply,
     required this.onCancel,
     this.onReviewChanges,
+    this.onReviewResponse,
+    this.onCreateTickets,
+    this.onExecuteTickets,
   });
 
   final RunUiState state;
@@ -23,12 +26,18 @@ class RunSummaryCard extends StatelessWidget {
 
   /// Opens Diff Inspector when a run has a patch to review.
   final VoidCallback? onReviewChanges;
+  final VoidCallback? onReviewResponse;
+  final VoidCallback? onCreateTickets;
+  final VoidCallback? onExecuteTickets;
 
   bool get _visible =>
       state.runId != null ||
       state.stageLabel != null ||
       state.castRows.isNotEmpty ||
       state.canApply ||
+      state.canReviewResponse ||
+      state.canCreateTickets ||
+      state.canExecuteTickets ||
       state.error != null;
 
   bool get _canReview =>
@@ -40,21 +49,27 @@ class RunSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!_visible) return const SizedBox.shrink();
 
-    final isError = state.phase == RunState.failed ||
+    final isError =
+        state.phase == RunState.failed ||
         state.phase == RunState.quarantined ||
         state.error != null;
-    final isWarning = state.phase == RunState.awaitingMoreCycles ||
+    final isWarning =
+        state.phase == RunState.awaitingMoreCycles ||
         state.phase == RunState.awaitingPermission;
-    final title = state.stageLabel ??
-        (state.canApply
-            ? 'Ready to apply'
-            : state.phase == RunState.completed
-                ? 'Complete'
-                : 'Run');
-    final subtitle = state.error ??
-        (state.changeCount > 0
-            ? '${state.changeCount} change(s) in isolation'
-            : null);
+    final title = state.canReviewResponse
+        ? 'Proposer finished'
+        : state.stageLabel ??
+              (state.canApply
+                  ? 'Ready to apply'
+                  : state.phase == RunState.completed
+                  ? 'Complete'
+                  : 'Run');
+    final subtitle = state.canReviewResponse
+        ? 'Run the selected reviewer for a second opinion.'
+        : state.error ??
+              (state.changeCount > 0
+                  ? '${state.changeCount} change(s) in isolation'
+                  : null);
     final canCancel = state.isActive || state.applying;
 
     return Padding(
@@ -128,7 +143,8 @@ class RunSummaryCard extends StatelessWidget {
                                     row.label,
                                     style: GoogleFonts.outfit(
                                       fontSize: 12,
-                                      fontWeight: row.state == CastRowState.active
+                                      fontWeight:
+                                          row.state == CastRowState.active
                                           ? FontWeight.w600
                                           : FontWeight.w400,
                                       color: row.state == CastRowState.pending
@@ -146,6 +162,7 @@ class RunSummaryCard extends StatelessWidget {
                 ),
               ],
               if (state.canApply ||
+                  state.canReviewResponse ||
                   canCancel ||
                   _canReview ||
                   state.runId != null) ...[
@@ -155,6 +172,24 @@ class RunSummaryCard extends StatelessWidget {
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (state.canReviewResponse && onReviewResponse != null)
+                      FilledButton.icon(
+                        onPressed: onReviewResponse,
+                        icon: const Icon(Icons.fact_check_outlined, size: 16),
+                        label: const Text('Get reviewed'),
+                      ),
+                    if (state.canCreateTickets && onCreateTickets != null)
+                      OutlinedButton.icon(
+                        onPressed: onCreateTickets,
+                        icon: const Icon(Icons.playlist_add_outlined, size: 16),
+                        label: const Text('Create tickets'),
+                      ),
+                    if (state.canExecuteTickets && onExecuteTickets != null)
+                      FilledButton.icon(
+                        onPressed: onExecuteTickets,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                        label: const Text('Execute'),
+                      ),
                     if (_canReview)
                       OutlinedButton.icon(
                         onPressed: onReviewChanges,
@@ -178,10 +213,8 @@ class RunSummaryCard extends StatelessWidget {
                       ),
                     if (state.runId != null)
                       TextButton(
-                        onPressed: () => showEvidenceDialog(
-                          context,
-                          runId: state.runId!,
-                        ),
+                        onPressed: () =>
+                            showEvidenceDialog(context, runId: state.runId!),
                         child: Text(
                           'Evidence',
                           style: GoogleFonts.outfit(color: context.uni.teal),
@@ -205,8 +238,8 @@ class RunSummaryCard extends StatelessWidget {
     final color = isError
         ? context.uni.danger
         : isWarning
-            ? context.uni.warning
-            : context.uni.success;
+        ? context.uni.warning
+        : context.uni.success;
     return Container(
       width: 28,
       height: 28,
@@ -237,14 +270,6 @@ class RunSummaryCard extends StatelessWidget {
         shape: BoxShape.circle,
         color: state == CastRowState.pending ? Colors.transparent : c,
         border: Border.all(color: c, width: 1.5),
-        boxShadow: state == CastRowState.active
-            ? [
-                BoxShadow(
-                  color: context.uni.accent.withValues(alpha: 0.35),
-                  blurRadius: 6,
-                ),
-              ]
-            : null,
       ),
     );
   }

@@ -8,6 +8,7 @@ Canonical product and engineering docs for UniChat. Start with [`../AGENTS.md`](
 |----------|-------------|
 | [MEMORY.md](MEMORY.md) | Working memory: current status, compact chronology pointer, open items |
 | [STRATEGY.md](STRATEGY.md) | Production OSS north star, freeze list, competitive map, 0.2 DoD |
+| [PRODUCT_IMPROVEMENTS.md](PRODUCT_IMPROVEMENTS.md) | Prioritized next opportunities from operator readiness through scale |
 | [UX.md](UX.md) | Mode spine: Ask → Plan → Approve → Tickets → Execute |
 | [DESIGN.md](DESIGN.md) | Closed design: isolation, patch, apply, gates, persistence, security |
 | [ACP.md](ACP.md) | Agent Client Protocol integration (Grok, Codex, others) |
@@ -24,7 +25,7 @@ Also at repo root: [COMPAT.md](../COMPAT.md), [SECURITY.md](../SECURITY.md), [CO
 
 ## Product one-liner
 
-**UniChat** is a multi-agent chat client: Grok Build and Codex (and other ACP agents) collaborate under an orchestrator that isolates work, reviews **actual diffs**, enforces deterministic gates, and applies changes with journaled recovery.
+**UniChat** is a multi-agent chat client: users select ACP proposer/reviewer models, then an orchestrator preserves their sessions, isolates edits, reviews **actual diffs**, enforces deterministic gates, and applies changes with journaled recovery.
 
 ## Reading order for contributors
 
@@ -36,9 +37,10 @@ Also at repo root: [COMPAT.md](../COMPAT.md), [SECURITY.md](../SECURITY.md), [CO
 6. [AGENTIC_PLAN.md](AGENTIC_PLAN.md) — phases and remaining work  
 7. [ACP.md](ACP.md) — protocol details  
 8. [DECISIONS.md](DECISIONS.md) — history of corrections  
-9. [WISHLIST.md](WISHLIST.md) — optional product ideas  
-10. [MEMORY.md](MEMORY.md) — current snapshot / open items  
+9. [PRODUCT_IMPROVEMENTS.md](PRODUCT_IMPROVEMENTS.md) — prioritized next product work
+10. [WISHLIST.md](WISHLIST.md) — historical / optional product ideas
+11. [MEMORY.md](MEMORY.md) — current snapshot / open items
 
 ## Status
 
-Design is **closed**. Core implementation covers phases **0–9**. Personas/workflows shipped. **0.2 control-plane pack** (synthesis, evidence, stock gates on workflow, reliability) is in tree — see [STRATEGY.md](STRATEGY.md). Registry/parallel multi-isolation still open.
+Design is **closed**. Core implementation covers phases **0–9**. Personas/workflows and D037 configurable model seats/post-response review shipped. **0.2 control-plane pack** (synthesis, evidence, stock gates on workflow, reliability) is in tree — see [STRATEGY.md](STRATEGY.md). Operator readiness and registry/parallel multi-isolation remain open.

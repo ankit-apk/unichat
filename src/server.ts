@@ -25,7 +25,18 @@ import {
   listBuiltinRecipes,
   resolveRunInvocation,
 } from "./orchestrator/builtin_recipes.js";
+import {
+  createRoundTable,
+  executeRoundTable,
+  exportRoundTableToChat,
+  getRoundTable,
+  getSetupOptions,
+  listRoundTables,
+} from "./orchestrator/round_table.js";
+import { reviewRunResponse } from "./orchestrator/on_demand_review.js";
+import { createTicketsFromPlan } from "./orchestrator/create_tickets.js";
 import type {
+  AgentSelection,
   AgentProfile,
   BaselineMode,
   ConversationMode,
@@ -36,6 +47,7 @@ import {
   patchSettings,
   profileToAgentConfig,
 } from "./settings/store.js";
+import { normalizeAgentSelection } from "./agents/selection.js";
 import { AcpClient } from "./acp/client.js";
 import {
   fetchAgentCatalog,
@@ -203,6 +215,124 @@ export async function startServer(opts: {
     }
   });
 
+  // --- Round table (D036) -------------------------------------------------
+
+  app.get("/api/round-tables/setup-options", (_req, res) => {
+    const settings = loadSettings(opts.dataRoot);
+    res.json(getSetupOptions(settings));
+  });
+
+  app.get("/api/round-tables", (_req, res) => {
+    res.json({ rooms: listRoundTables() });
+  });
+
+  app.get("/api/round-tables/:id", (req, res) => {
+    const room = getRoundTable(req.params.id!);
+    if (!room) {
+      res.status(404).json({ error: "Round table not found" });
+      return;
+    }
+    res.json({ room });
+  });
+
+  app.post("/api/round-tables", (req, res) => {
+    try {
+      const body = req.body as {
+        folder?: string;
+        prompt?: string;
+        baselineMode?: "include_local" | "from_head";
+        groups?: Array<{
+          name?: string;
+          seats: Array<{
+            agentId: string;
+            role: "proposer" | "critic";
+            model?: string;
+            reasoning?: string;
+            label?: string;
+          }>;
+        }>;
+      };
+      if (!body.folder || !body.prompt?.trim()) {
+        res.status(400).json({ error: "folder and prompt required" });
+        return;
+      }
+      const settings = loadSettings(opts.dataRoot);
+      const room = createRoundTable({
+        folder: body.folder,
+        prompt: body.prompt,
+        baselineMode: body.baselineMode,
+        groups: body.groups,
+        settings,
+      });
+      res.status(201).json({ room });
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
+  /** NDJSON stream: run the room (plan-only multi-group). */
+  app.post("/api/round-tables/:id/start", async (req, res) => {
+    const room = getRoundTable(req.params.id!);
+    if (!room) {
+      res.status(404).json({ error: "Round table not found" });
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    const write = (obj: unknown) => {
+      res.write(JSON.stringify(obj) + "\n");
+    };
+    try {
+      const final = await executeRoundTable({
+        roomId: room.id,
+        store,
+        dataRoot: opts.dataRoot,
+        onEvent: (ev) => write({ type: "event", event: ev }),
+      });
+      write({ type: "done", room: final });
+    } catch (e) {
+      write({
+        type: "error",
+        error: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      res.end();
+    }
+  });
+
+  /**
+   * Export settled tickets to chat.
+   * body.conversationId omitted → new chat; present → replace draft board (D036 A).
+   */
+  app.post("/api/round-tables/:id/export", (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        conversationId?: string;
+        title?: string;
+      };
+      const result = exportRoundTableToChat({
+        roomId: req.params.id!,
+        store,
+        conversationId: body.conversationId,
+        title: body.title,
+      });
+      res.json({
+        ...result,
+        conversation: store.getConversation(result.conversationId),
+        room: getRoundTable(req.params.id!),
+      });
+    } catch (e) {
+      res.status(400).json({
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+
   /** List models / selectors for an agent (CLI catalog; no free-text required). */
   app.get("/api/agents/:id/models", async (req, res) => {
     const settings = loadSettings(opts.dataRoot);
@@ -213,17 +343,7 @@ export async function startServer(opts: {
     }
     try {
       const catalog = await fetchAgentCatalog(profile);
-      profile.catalog = catalogToStored(catalog);
-      // Seed defaults if empty
-      if (!profile.configDefaults.model && catalog.defaultModel) {
-        profile.configDefaults.model = catalog.defaultModel;
-      }
-      if (
-        !profile.configDefaults.thought_level &&
-        catalog.defaultReasoning
-      ) {
-        profile.configDefaults.thought_level = catalog.defaultReasoning;
-      }
+      applyFetchedCatalog(profile, catalog);
       const next = patchSettings(opts.dataRoot, { agents: settings.agents });
       res.json({ ok: true, catalog: profile.catalog, settings: next });
     } catch (e) {
@@ -350,13 +470,7 @@ export async function startServer(opts: {
         fetchedAt: new Date().toISOString(),
       };
 
-      profile.catalog = catalogToStored(merged);
-      if (!profile.configDefaults.model && merged.defaultModel) {
-        profile.configDefaults.model = merged.defaultModel;
-      }
-      if (!profile.configDefaults.thought_level && merged.defaultReasoning) {
-        profile.configDefaults.thought_level = merged.defaultReasoning;
-      }
+      applyFetchedCatalog(profile, merged);
 
       profile.lastProbe = {
         at: new Date().toISOString(),
@@ -427,18 +541,39 @@ export async function startServer(opts: {
       title?: string;
       folder: string;
       baselineMode?: BaselineMode;
+      proposer?: AgentSelection;
+      reviewer?: AgentSelection | null;
     };
     if (!body.folder) {
       res.status(400).json({ error: "folder required" });
       return;
     }
-    const conv = store.createConversation({
-      id: uuid(),
-      title: body.title || path.basename(body.folder),
-      roots: [{ path: path.resolve(body.folder), access: "read-write" }],
-      baselineMode: body.baselineMode ?? "include_local",
-    });
-    res.json(conv);
+    try {
+      const settings = loadSettings(opts.dataRoot);
+      const proposer = normalizeAgentSelection(
+        settings,
+        body.proposer,
+        "proposer",
+      )!;
+      const reviewer = normalizeAgentSelection(
+        settings,
+        body.reviewer,
+        "reviewer",
+      );
+      const conv = store.createConversation({
+        id: uuid(),
+        title: body.title || path.basename(body.folder),
+        roots: [{ path: path.resolve(body.folder), access: "read-write" }],
+        baselineMode: body.baselineMode ?? "include_local",
+        proposer,
+        reviewer,
+      });
+      res.json(conv);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 
   app.get("/api/conversations/:id", (req, res) => {
@@ -465,11 +600,31 @@ export async function startServer(opts: {
     const body = req.body as {
       mode?: ConversationMode;
       plan?: null;
+      proposer?: AgentSelection;
+      reviewer?: AgentSelection | null;
     };
-    store.updateConversationMeta(c.id, {
-      mode: body.mode,
-      plan: body.plan === null ? null : undefined,
-    });
+    try {
+      const settings = loadSettings(opts.dataRoot);
+      const proposer =
+        body.proposer === undefined
+          ? undefined
+          : normalizeAgentSelection(settings, body.proposer, "proposer")!;
+      const reviewer =
+        body.reviewer === undefined
+          ? undefined
+          : normalizeAgentSelection(settings, body.reviewer, "reviewer");
+      store.updateConversationMeta(c.id, {
+        mode: body.mode,
+        plan: body.plan === null ? null : undefined,
+        proposer,
+        reviewer,
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
     const updated = store.getConversation(c.id);
     res.json({ conversation: updated });
   });
@@ -729,6 +884,8 @@ export async function startServer(opts: {
        * Preferred over raw mode when present.
        */
       recipeId?: string;
+      proposer?: AgentSelection;
+      reviewer?: AgentSelection | null;
     };
     if (!body.folder || !body.prompt) {
       res.status(400).json({ error: "folder and prompt required" });
@@ -753,14 +910,42 @@ export async function startServer(opts: {
       defaultWorkflowId: settings.pipeline.defaultWorkflowId,
       skipReviewDefault: settings.pipeline.skipReviewDefault === true,
       autoApplyDefault: settings.pipeline.autoApplyDefault === true,
-      reviewPlanWithSecondAgent:
-        body.reviewPlanWithSecondAgent ??
-        settings.pipeline.reviewPlanWithSecondAgent !== false,
-      reviewAskWithSecondAgent:
-        body.reviewAskWithSecondAgent ??
-        settings.pipeline.reviewAskWithSecondAgent === true,
+      // New chat clients always finish the proposer turn first. These flags
+      // remain accepted only as an explicit legacy API compatibility path.
+      reviewPlanWithSecondAgent: body.reviewPlanWithSecondAgent === true,
+      reviewAskWithSecondAgent: body.reviewAskWithSecondAgent === true,
       bodyAutoApply: body.autoApply,
     });
+    let proposerSelection: AgentSelection;
+    let reviewerSelection: AgentSelection | null;
+    try {
+      proposerSelection = normalizeAgentSelection(
+        settings,
+        body.proposer ?? existingConv?.proposer,
+        "proposer",
+      )!;
+      reviewerSelection = normalizeAgentSelection(
+        settings,
+        body.reviewer !== undefined
+          ? body.reviewer
+          : existingConv?.reviewer,
+        "reviewer",
+      );
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (
+      invocation.recipeId === "builtin.ship_carefully" &&
+      !reviewerSelection
+    ) {
+      res.status(400).json({
+        error: "Ship carefully requires a reviewer model",
+      });
+      return;
+    }
     if (!conversationId) {
       const conv = store.createConversation({
         id: uuid(),
@@ -769,6 +954,8 @@ export async function startServer(opts: {
         baselineMode:
           body.baselineMode ?? settings.pipeline.defaultBaselineMode,
         mode: invocation.mode,
+        proposer: proposerSelection,
+        reviewer: reviewerSelection,
       });
       conversationId = conv.id;
     } else {
@@ -776,6 +963,8 @@ export async function startServer(opts: {
       store.updateConversationMeta(conversationId, {
         mode: invocation.mode,
         title: body.prompt.slice(0, 80),
+        proposer: proposerSelection,
+        reviewer: reviewerSelection,
       });
     }
 
@@ -783,7 +972,7 @@ export async function startServer(opts: {
     const slash = parseSlashCommand(body.prompt);
     if (slash?.name === "reset") {
       const roles =
-        slash.arg === "editor"
+        slash.arg === "editor" || slash.arg === "proposer"
           ? (["editor"] as const)
           : slash.arg === "reviewer"
             ? (["reviewer"] as const)
@@ -950,6 +1139,8 @@ export async function startServer(opts: {
               body.clarifyFirst ?? settings.pipeline.clarifyFirst === true,
             reviewPlanWithSecondAgent: invocation.reviewPlanWithSecondAgent,
             reviewAskWithSecondAgent: invocation.reviewAskWithSecondAgent,
+            proposerSelection,
+            reviewerSelection,
             onEvent: (ev) => write({ type: "event", event: ev }),
           });
         });
@@ -962,6 +1153,96 @@ export async function startServer(opts: {
       write({
         type: "error",
         error: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      res.end();
+    }
+  });
+
+  /** Mint executor tickets from a completed prose plan. */
+  app.post("/api/runs/:id/tickets", async (req, res) => {
+    const prior = store.getRun(req.params.id!);
+    if (!prior) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      proposer?: AgentSelection | null;
+    };
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    const write = (obj: unknown) => {
+      res.write(JSON.stringify(obj) + "\n");
+    };
+    try {
+      write({
+        type: "start",
+        conversationId: prior.conversationId,
+        runId: prior.id,
+        tickets: true,
+      });
+      const run = await withConversationLock(prior.conversationId, () =>
+        createTicketsFromPlan({
+          store,
+          dataRoot: opts.dataRoot,
+          runId: prior.id,
+          proposerSelection: body.proposer,
+          onEvent: (event) => write({ type: "event", event }),
+        }),
+      );
+      write({ type: "done", run, tickets: true });
+    } catch (error) {
+      write({
+        type: "error",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      res.end();
+    }
+  });
+
+  /** User-triggered second opinion after a read-only proposer response. */
+  app.post("/api/runs/:id/review", async (req, res) => {
+    const prior = store.getRun(req.params.id!);
+    if (!prior) {
+      res.status(404).json({ error: "run not found" });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      reviewer?: AgentSelection | null;
+    };
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    const write = (obj: unknown) => {
+      res.write(JSON.stringify(obj) + "\n");
+    };
+    try {
+      write({
+        type: "start",
+        conversationId: prior.conversationId,
+        runId: prior.id,
+        review: true,
+      });
+      const run = await withConversationLock(prior.conversationId, () =>
+        reviewRunResponse({
+          store,
+          dataRoot: opts.dataRoot,
+          runId: prior.id,
+          reviewerSelection: body.reviewer,
+          onEvent: (event) => write({ type: "event", event }),
+        }),
+      );
+      write({ type: "done", run, review: true });
+    } catch (error) {
+      write({
+        type: "error",
+        error: error instanceof Error ? error.message : String(error),
       });
     } finally {
       res.end();
@@ -1204,7 +1485,11 @@ export async function startServer(opts: {
   });
 
   const uiCandidates = [
+    // Flutter Web release build (preferred)
+    path.join(__dirname, "..", "apps", "unichat_desktop", "build", "web"),
+    // Compiled vanilla UI in dist/
     path.join(__dirname, "ui"),
+    // Source vanilla UI (dev fallback)
     path.join(__dirname, "..", "src", "ui"),
     path.join(process.cwd(), "src", "ui"),
   ];
@@ -1212,10 +1497,22 @@ export async function startServer(opts: {
     existsSync(path.join(p, "index.html")),
   );
   if (uiRoot) {
+    console.log(`Web UI: ${uiRoot}`);
     app.use(express.static(uiRoot));
+    // Flutter Web uses hash/path routing — serve index.html for all non-API routes
     app.get(/^(?!\/api).*/, (_req, res) => {
       res.sendFile(path.join(uiRoot, "index.html"));
     });
+  }
+
+  try {
+    console.log("Refreshing agent model catalogs…");
+    await refreshStoredAgentCatalogs(opts.dataRoot);
+  } catch (e) {
+    console.warn(
+      "Catalog refresh skipped:",
+      e instanceof Error ? e.message : e,
+    );
   }
 
   await new Promise<void>((resolve) => {
@@ -1236,6 +1533,19 @@ export async function startServer(opts: {
   });
 }
 
+function applyFetchedCatalog(
+  profile: AgentProfile,
+  catalog: AgentCatalog,
+): void {
+  profile.catalog = catalogToStored(catalog);
+  if (catalog.defaultModel) {
+    profile.configDefaults.model = catalog.defaultModel;
+  }
+  if (catalog.defaultReasoning) {
+    profile.configDefaults.thought_level = catalog.defaultReasoning;
+  }
+}
+
 function catalogToStored(catalog: AgentCatalog): NonNullable<
   import("./types.js").AgentProfile["catalog"]
 > {
@@ -1249,6 +1559,35 @@ function catalogToStored(catalog: AgentCatalog): NonNullable<
     defaultReasoning: catalog.defaultReasoning,
     error: catalog.error,
   };
+}
+
+async function refreshStoredAgentCatalogs(dataRoot: string): Promise<void> {
+  const settings = loadSettings(dataRoot);
+  let changed = false;
+  for (const profile of settings.agents) {
+    if (!profile.enabled) continue;
+    const looksLikeCatalogAgent =
+      profile.id === "grok" ||
+      profile.id === "codex" ||
+      /grok|codex/i.test(`${profile.command} ${profile.args.join(" ")}`);
+    if (!looksLikeCatalogAgent) continue;
+    try {
+      const catalog = await fetchAgentCatalog(profile);
+      if (!catalog.models.length) continue;
+      applyFetchedCatalog(profile, catalog);
+      changed = true;
+      console.log(
+        `  ${profile.id}: ${catalog.models.map((m) => m.id).join(", ") || "(none)"}` +
+          (catalog.defaultModel ? ` (default ${catalog.defaultModel})` : ""),
+      );
+    } catch (e) {
+      console.warn(
+        `  ${profile.id} catalog failed:`,
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+  if (changed) patchSettings(dataRoot, { agents: settings.agents });
 }
 
 function parseSlashCommand(

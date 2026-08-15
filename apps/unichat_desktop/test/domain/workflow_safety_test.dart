@@ -161,5 +161,18 @@ void main() {
       expect(run.changeCount, 3);
       expect(run.hasChanges, isTrue);
     });
+
+    test('exposes the post-response review checkpoint', () {
+      const run = RunEntity(
+        id: 'r2',
+        conversationId: 'c1',
+        state: RunState.completed,
+        outcome: RunOutcome.answered,
+        prompt: 'hi',
+        destinationRoot: '/tmp',
+        checkpoint: {'reviewAvailable': true},
+      );
+      expect(run.canReviewResponse, isTrue);
+    });
   });
 }

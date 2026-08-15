@@ -22,6 +22,23 @@ Available models:
     expect(r.models.map((m) => m.id)).toEqual(["grok-4.5", "grok-4"]);
     expect(r.models[0]?.default).toBe(true);
   });
+
+  it("parses dash-prefixed non-default models (grok 1.0.4+)", () => {
+    const text = `
+You are logged in with grok.com.
+
+Default model: grok-4.6
+
+Available models:
+  * grok-4.6 (default)
+  - grok-4.5
+`;
+    const r = parseGrokModelsOutput(text);
+    expect(r.defaultModel).toBe("grok-4.6");
+    expect(r.models.map((m) => m.id)).toEqual(["grok-4.6", "grok-4.5"]);
+    expect(r.models[0]?.default).toBe(true);
+    expect(r.models[1]?.default).toBeFalsy();
+  });
 });
 
 describe("parseCodexModelsJson", () => {

@@ -63,6 +63,56 @@ describe("api auth", () => {
     expect((body as { error: string }).error).toMatch(/Unauthorized/i);
   });
 
+  it("allows unauthenticated GET of Flutter static assets", () => {
+    const token = getOrCreateApiToken(dir);
+    const mw = createAuthMiddleware(token);
+    for (const p of [
+      "/assets/fonts/MaterialIcons-Regular.otf",
+      "/assets/FontManifest.json",
+      "/assets/AssetManifest.bin",
+      "/canvaskit/canvaskit.wasm",
+      "/icons/Icon-192.png",
+    ]) {
+      const req = {
+        method: "GET",
+        path: p,
+        headers: {},
+        query: {},
+      } as unknown as Request;
+      const res = {} as Response;
+      let nextCalled = false;
+      mw(req, res, () => {
+        nextCalled = true;
+      });
+      expect(nextCalled).toBe(true);
+    }
+  });
+
+  it("still requires a token for API GETs", () => {
+    const token = getOrCreateApiToken(dir);
+    const mw = createAuthMiddleware(token);
+    let status = 0;
+    const req = {
+      method: "GET",
+      path: "/api/conversations",
+      headers: {},
+      query: {},
+    } as unknown as Request;
+    const res = {
+      status(c: number) {
+        status = c;
+        return this;
+      },
+      json() {},
+    } as unknown as Response;
+    let nextCalled = false;
+    mw(req, res, () => {
+      nextCalled = true;
+    });
+    expect(nextCalled).toBe(false);
+    expect(status).toBe(401);
+  });
+
   it("allows bearer token", () => {
     const token = getOrCreateApiToken(dir);
     const mw = createAuthMiddleware(token);

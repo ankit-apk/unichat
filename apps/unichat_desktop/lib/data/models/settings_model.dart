@@ -46,7 +46,7 @@ class SettingsModel {
         'autoApplyDefault': settings.autoApply,
         'defaultTestCommand': settings.defaultTestCommand,
         'defaultBaselineMode': settings.defaultBaselineMode.apiValue,
-        'skipReviewDefault': settings.skipReviewDefault,
+        'skipReviewDefault': false,
         'autoApprovePermissions': settings.autoApprovePermissions,
         'notificationSounds': settings.notificationSounds,
         'clarifyFirst': settings.clarifyFirst,
@@ -80,8 +80,7 @@ class SettingsModel {
                       'job': s.job.apiValue,
                       if (s.label != null && s.label!.isNotEmpty)
                         'label': s.label,
-                      if (s.instructions != null &&
-                          s.instructions!.isNotEmpty)
+                      if (s.instructions != null && s.instructions!.isNotEmpty)
                         'instructions': s.instructions,
                       'awaitApproval': s.awaitApproval,
                     },
@@ -100,18 +99,20 @@ class SettingsModel {
       defaultFolder: p['defaultFolder']?.toString() ?? '',
       defaultMode: ConversationModeX.parse(p['defaultMode']?.toString()),
       editorAgentId: p['editorAgentId']?.toString() ?? 'grok',
-      reviewerAgentId:
-          (reviewerRaw == null || reviewerRaw.isEmpty) ? null : reviewerRaw,
+      reviewerAgentId: (reviewerRaw == null || reviewerRaw.isEmpty)
+          ? null
+          : reviewerRaw,
       maxRounds: _asInt(p['maxRounds'], fallback: 3),
       autoApply: p['autoApplyDefault'] == true || p['autoApply'] == true,
       defaultTestCommand: p['defaultTestCommand']?.toString() ?? '',
-      defaultBaselineMode:
-          BaselineModeX.parse(p['defaultBaselineMode']?.toString()),
-      skipReviewDefault: p['skipReviewDefault'] == true,
+      defaultBaselineMode: BaselineModeX.parse(
+        p['defaultBaselineMode']?.toString(),
+      ),
+      skipReviewDefault: false,
       autoApprovePermissions: p['autoApprovePermissions'] == true,
       notificationSounds: p['notificationSounds'] != false,
       clarifyFirst: p['clarifyFirst'] == true,
-      reviewPlanWithSecondAgent: p['reviewPlanWithSecondAgent'] != false,
+      reviewPlanWithSecondAgent: p['reviewPlanWithSecondAgent'] == true,
       personas: personas.map(_personaToEntity).toList(),
       workflows: workflows.map(_workflowToEntity).toList(),
       agents: agents.map(_agentToEntity).toList(),
@@ -196,18 +197,42 @@ class SettingsModel {
     Map<String, dynamic> configDefaults = const {};
     final c = json['configDefaults'];
     if (c is Map) configDefaults = Map<String, dynamic>.from(c);
+    final models = <AgentModelChoiceEntity>[];
+    String? defaultModel;
+    final catalogRaw = json['catalog'];
+    if (catalogRaw is Map) {
+      final catalog = Map<String, dynamic>.from(catalogRaw);
+      defaultModel = catalog['defaultModel']?.toString();
+      final modelRows = catalog['models'];
+      if (modelRows is List) {
+        for (final row in modelRows) {
+          if (row is! Map) continue;
+          final model = Map<String, dynamic>.from(row);
+          final id = model['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          models.add(
+            AgentModelChoiceEntity(
+              id: id,
+              name: model['name']?.toString() ?? id,
+            ),
+          );
+        }
+      }
+      defaultModel ??= models.isNotEmpty ? models.first.id : null;
+    }
 
     return AgentProfileEntity(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       source: json['source']?.toString() ?? 'user',
       enabled: json['enabled'] != false,
-      rolesAllowed:
-          roles.isEmpty ? const ['primary', 'reviewer'] : roles,
+      rolesAllowed: roles.isEmpty ? const ['primary', 'reviewer'] : roles,
       command: json['command']?.toString() ?? '',
       args: args,
       env: env,
       configDefaults: configDefaults,
+      models: models,
+      defaultModel: defaultModel,
     );
   }
 

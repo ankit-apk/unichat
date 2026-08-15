@@ -1,17 +1,20 @@
 # UniChat
 
-**Multi-agent coding chat over ACP v1** — Grok Build edits in an isolated workspace, tests run under the same sandbox, Codex reviews the **concrete** tree and patch bundle, deterministic gates enforce alignment, then a **journaled apply** merges changes into the live project.
+**Multi-agent coding chat over ACP v1** — choose any enabled ACP model as proposer and reviewer, keep both conversation sessions warm, and request a second opinion after a response. When files change, UniChat isolates the work, reviews the **concrete** tree, enforces deterministic gates, then performs a **journaled apply**.
 
-> **Status:** experimental / pre-1.0. Design is closed; core pipeline (phases 0–9) is implemented. Live multi-agent runs need local Grok/Codex auth. Offline unit tests do not call models.
+> **Status:** experimental / pre-1.0. Design is closed; core pipeline (phases 0–9) is implemented. Live runs need at least one installed/authenticated ACP agent. Offline unit tests do not call models.
 
 UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestrates**, **isolates**, **gates**, and **applies**.
 
 ## Features
 
 - **ACP v1 client** for Grok Build (`grok agent stdio`) and Codex (pinned `@agentclientprotocol/codex-acp`)
+- **Conversation model seats** — choose proposer + reviewer agent/model independently; any enabled ACP profile can fill either seat
+- **Post-response review** — Ask, Plan, and Tickets answer first, then offer the selected reviewer only when requested
+- **Sticky ACP sessions** — compatible proposer/reviewer model sessions persist across turns and can replay after restart for context/cache reuse
 - **Isolated workspaces** per run (CoW/copy — never hardlink writable project files; never copy live `.git`)
 - **Self-contained patch bundles** (`before` / `after` per path, hashes, blobs)
-- **Concrete-state review** — Codex reviews the real isolation tree + patch, not a plan-only narrative
+- **Concrete-state review** — the selected reviewer checks the real isolation tree + patch, not a plan-only narrative
 - **Deterministic gates** (stable hash, tests, verify) — not “both models said OK”
 - **Journaled, recoverable apply** with lock, rollback bundle, destination verify, quarantine on ambiguity
 - **Modes:** Auto, Ask, Change, Plan, Implement, **Workflow** (multi-persona steps)
@@ -25,9 +28,9 @@ UniChat is **not** an agent rewrite. Agents are subprocesses. UniChat **orchestr
 ```
 capture exact baseline
   → isolate (CoW/copy; no project hardlinks; no live .git copy)
-  → edit (Grok, RW isolation)
+  → edit (selected proposer, RW isolation)
   → test (same isolation + sandbox)
-  → review concrete state (Codex, OS/FS read-only)
+  → review concrete state (selected reviewer, OS/FS read-only)
   → revise… (loop under max_rounds)
   → verify unchanged review surface (required)
   → journaled, locked, recoverable apply
@@ -43,8 +46,9 @@ Baseline modes: **`include_local`** (default) | **`from_head`**.
 |-------------|--------|
 | **Node.js ≥ 20** | TypeScript ESM project |
 | **npm** | Use lockfile (`npm ci` in CI) |
-| **Grok Build** (optional, live edit) | `grok` on `PATH`, authenticated; automated runs use `--no-auto-update` |
-| **Codex + codex-acp** (optional, live review) | Codex CLI + pinned `@agentclientprotocol/codex-acp` (no production `npx -y`) |
+| **Grok Build** (built-in profile) | `grok` on `PATH`, authenticated; automated runs use `--no-auto-update` |
+| **Codex + codex-acp** (built-in profile) | Codex CLI + pinned `@agentclientprotocol/codex-acp` (no production `npx -y`) |
+| **Other ACP agents** (optional) | Add an enabled profile in Settings → Agents; refresh its model catalog there |
 
 ## Quick start
 
@@ -77,14 +81,28 @@ npx tsx src/cli.ts timeline <conversationId>
 npx tsx src/cli.ts list
 ```
 
-### Web UI
+### Web UI (Flutter)
+
+The browser app is the same Flutter client as desktop. Build it, then serve:
 
 ```bash
+npm run build:ui          # flutter build web → apps/unichat_desktop/build/web
 npx tsx src/cli.ts serve --port 8787
 # open http://127.0.0.1:8787
 ```
 
-After build: `node dist/cli.js serve --port 8787` (or `npm start` with args).
+`npm run build` copies that Flutter output to `dist/ui` when present (otherwise falls back to the legacy `src/ui` JS app). Dev without a release build: `npm run ui:flutter` (Chrome on port 8888) against a running server on 8787.
+
+After `npm run build`: `node dist/cli.js serve --port 8787`.
+
+In Chat:
+
+1. Pick a project folder.
+2. Choose **Ask** or **Plan** and one initial model.
+3. After a reply, use **Get reviewed**, **Create tickets**, then **Execute** (executor + concrete reviewer).
+4. File changes stay isolated until **Apply**.
+
+Use `/reset`, `/reset proposer`, or `/reset reviewer` for an intentional cold session start.
 
 ### Desktop (Flutter — macOS / Windows / Linux)
 
@@ -127,13 +145,13 @@ Data directory: `~/.unichat` (override with `--data` or `UNICHAT_DATA`).
 | Mode | Behavior |
 |------|----------|
 | **Auto** | Infer Ask vs Execute (etc.) from the prompt |
-| **Ask** | Read-only Q&A; no patches |
-| **Plan** | Read-only structured plan (goals, risks, steps, tickets); optional second-agent RO critique |
-| **Tickets** | Refine the work board (when tickets exist) |
-| **Execute** | Full edit → test → review → gates → apply path (optional skip second-agent review via settings) |
+| **Ask** | Read-only Q&A; offers the selected reviewer after the answer |
+| **Plan** | Read-only structured plan; offers the selected reviewer after the plan |
+| **Tickets** | Refine the work board; offers the selected reviewer after completion |
+| **Execute** | Edit → test → concrete review → gates; built-in Ship carefully requires a reviewer and manual Apply |
 | **Workflow** | User-defined multi-persona recipes with structured handoff + stock gates |
 
-Legacy aliases: `change` / `implement` / `full` / `fast` → execute (fast skips second-harness review).
+Legacy aliases remain for API compatibility: `change` / `implement` / `full` / `fast` → execute. New clients should use built-in workflows; Ship carefully cannot skip review.
 
 ## Personas + Team recipes (cast)
 
@@ -145,7 +163,7 @@ Code-changing recipes **must** include a concrete review after the last write an
 
 ## Safety model
 
-1. **Review concrete state, not plans** — Codex sees isolation + patch bundle hashes; final verify is required.
+1. **Review concrete state, not plans** — the selected reviewer sees isolation + patch bundle hashes; final verify is required.
 2. **One isolated tree per run** — no shared live writers; CoW/copy only; no hardlinks of user files; no live `.git` copy.
 3. **ACP roots ≠ security** — paths canonicalized; client FS gated; agents OS-sandboxed when available; per-root RO/RW.
 4. **Authoritative diff = inventory/patch bundle**, not ACP `fs/write` telemetry.
@@ -183,7 +201,8 @@ Server binds to **127.0.0.1** by default. Token is printed on serve when auth is
 | `src/store/` | SQLite conversations, runs, timeline |
 | `src/server.ts` + `src/server/` | HTTP API, auth, loopback guards |
 | `src/settings/` | App settings store |
-| `src/ui/` | Web timeline / chat UI |
+| `apps/unichat_desktop/` | Flutter client (desktop + **default webapp**) |
+| `src/ui/` | Legacy vanilla JS UI (fallback if Flutter web is not built) |
 | `src/cli.ts` | CLI entry (`unichat` bin → `dist/cli.js`) |
 | `src/retention/` | Run dir / event cleanup |
 | `COMPAT.md` | Pinned ACP SDK / adapter versions |
@@ -202,6 +221,7 @@ Server binds to **127.0.0.1** by default. Token is printed on serve when auth is
 | [docs/PIPELINE_STRATEGY.md](docs/PIPELINE_STRATEGY.md) | Checkpoints, retry, sticky sessions |
 | [docs/STABILIZATION.md](docs/STABILIZATION.md) | Auth, sandbox, recovery, contracts |
 | [docs/STRATEGY.md](docs/STRATEGY.md) | Production OSS north star, freeze list, 0.2 DoD |
+| [docs/PRODUCT_IMPROVEMENTS.md](docs/PRODUCT_IMPROVEMENTS.md) | Prioritized usability, reliability, and product opportunities |
 | [docs/WISHLIST.md](docs/WISHLIST.md) | Product wishlist |
 | [docs/MEMORY.md](docs/MEMORY.md) | Working memory / chronology |
 | [COMPAT.md](COMPAT.md) | Version pins and probe matrix |

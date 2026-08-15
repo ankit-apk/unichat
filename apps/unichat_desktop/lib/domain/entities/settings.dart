@@ -6,10 +6,7 @@ import 'persona.dart';
 import 'workflow.dart';
 
 /// Baseline capture mode for new runs.
-enum BaselineMode {
-  includeLocal,
-  fromHead,
-}
+enum BaselineMode { includeLocal, fromHead }
 
 extension BaselineModeX on BaselineMode {
   String get apiValue {
@@ -55,7 +52,7 @@ class AppSettingsEntity extends Equatable {
     this.autoApprovePermissions = false,
     this.notificationSounds = true,
     this.clarifyFirst = false,
-    this.reviewPlanWithSecondAgent = true,
+    this.reviewPlanWithSecondAgent = false,
     this.personas = const [],
     this.workflows = const [],
     this.agents = const [],
@@ -134,23 +131,23 @@ class AppSettingsEntity extends Equatable {
 
   @override
   List<Object?> get props => [
-        defaultFolder,
-        defaultMode,
-        editorAgentId,
-        reviewerAgentId,
-        maxRounds,
-        autoApply,
-        defaultTestCommand,
-        defaultBaselineMode,
-        skipReviewDefault,
-        autoApprovePermissions,
-        notificationSounds,
-        clarifyFirst,
-        reviewPlanWithSecondAgent,
-        personas,
-        workflows,
-        agents,
-        defaultWorkflowId,
-        updatedAt,
-      ];
+    defaultFolder,
+    defaultMode,
+    editorAgentId,
+    reviewerAgentId,
+    maxRounds,
+    autoApply,
+    defaultTestCommand,
+    defaultBaselineMode,
+    skipReviewDefault,
+    autoApprovePermissions,
+    notificationSounds,
+    clarifyFirst,
+    reviewPlanWithSecondAgent,
+    personas,
+    workflows,
+    agents,
+    defaultWorkflowId,
+    updatedAt,
+  ];
 }

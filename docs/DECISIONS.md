@@ -4,6 +4,33 @@ Record of architectural decisions and rejected approaches. Newest first within e
 
 ---
 
+## D038 — Ask/Plan composer; review and tickets are post-response actions
+
+**Decision:** First-party chat is **Ask** or **Plan** plus **one initial model**. Smart, Ship carefully, Team recipes, Personas, and always-on Proposer+Reviewer seats leave the composer. Round table stays as a side door.
+
+- **Ask** returns the primary answer, then **Get reviewed**. The first review picks a model; later reviews reuse the conversation’s last reviewer with an option to change before confirm. The same answer can be reviewed again.
+- **Plan** returns prose only (goals, approach, risks, open questions) — not an implementation ticket board. The user may **Get reviewed** and/or **Create tickets**. Tickets are executor packets (`TicketExecutionSpec`: path, line ranges, intended edit, reasoning, acceptance, tests). Ticket review is optional. **Execute** picks an executor (and a concrete-state reviewer); the file pipeline is unchanged: isolate → edit → test → required concrete review → journaled Apply.
+- Settings hides Personas and Team recipes. Agents remains a quiet CLI/catalog list. Engine `workflow` / `auto` / recipe ids remain on the API.
+- Auto second-harness on Ask/Plan is off unless an API client explicitly sets `reviewAskWithSecondAgent` / `reviewPlanWithSecondAgent`. `reviewAvailable` is true whenever a completed Ask/Plan/Tickets run still has `lastEditorText`, even if no reviewer was pre-selected.
+
+**Why:** Dual seats and recipe chrome made UniChat look like an orchestration dashboard. Review and ticketing are expensive and should be user-triggered. Execute still must not skip concrete file review.
+
+**Status:** Accepted (2026-08-15).
+
+---
+
+## D037 — Conversation-selected proposer/reviewer models with post-response review and sticky seat sessions
+
+**Decision:** Each chat conversation persists independent **Proposer** and **Reviewer** selections as `{ agentId, model?, reasoning? }`. Any enabled ACP profile may fill either seat; Grok/Codex remain defaults. Ask, Plan, and Tickets return the proposer response first, then expose an explicit **Run review** action. File-changing runs retain automatic, mandatory concrete-state review and final verification; the on-demand prose review does not replace that path. The API permits no reviewer for read-only compatibility, while first-party clients choose one whenever an enabled agent exists.
+
+ACP sessions are sticky per `conversation + internal seat + agent/model launch fingerprint + filesystem access + isolation cwd`. Proposer and reviewer sessions are always distinct, as are read-only and read-write proposer sessions. Compatible model variants remain reusable within a stable conversation epoch; apply, reset, folder/baseline/cwd changes, or a lost isolation are hard boundaries. Persisted bindings use capability-gated `session/load` after restart and store only a configuration hash, not launcher secrets.
+
+**Why:** Users should be able to pair models based on the task and control when a second opinion spends time/tokens. Stable sessions preserve conversational context and provider-side prompt caching, while role/access separation prevents a cached read-only reviewer from becoming a writer. Capturing the exact selections on the run also makes retry and audit deterministic.
+
+**Status:** Accepted and implemented (2026-08-12) in the API/orchestrator, SQLite migration, web composer, and Flutter desktop client. Model lists come from saved/discovered ACP catalogs; Settings → Agents can refresh them. Third-party ACP selections use the option id advertised by `session/new` / load and `session/set_config_option`, failing clearly instead of silently falling back.
+
+---
+
 ## D034 — Team Recipes: UI presets over workflow jobs; concrete review is mandatory for file changes
 
 **Decision:** Present optional linear workflows as **Team Recipes** in user-facing UI while keeping `workflow` in API, types, persistence, and mode values. A recipe is a reusable lineup of agents for one request. Friendly roles are UI presets over the existing job enum; `ask`, `plan`, `review_plan`, `edit`, `implement`, `review`, and advanced `custom` retain their distinct engine semantics.
@@ -312,7 +339,7 @@ The initial template set is: Careful change (`edit → review`), Plan and critiq
 
 ## D029 — Sticky ACP sessions + epoch + `/reset`
 
-**Decision:** Per conversation, keep sticky ACP sessions (editor/reviewer) within an **epoch** (same folder, baseline mode, isolation generation). Hard boundaries (apply success, folder/model change, `/reset`) invalidate epoch and force `session/new`. Slash `/reset` drops all configured ACP bindings for that conversation.
+**Decision:** Per conversation, keep sticky ACP sessions (proposer/reviewer; internal compatibility name `editor`) within an **epoch** (same folder, baseline mode, isolation generation). Hard boundaries (apply success, folder/baseline/cwd change, missing isolation, `/reset`) invalidate the epoch. Per D037, a model or access change selects a separate compatible binding inside the same epoch instead of contaminating or discarding another variant. Slash `/reset` drops all configured ACP bindings for that conversation.
 
 **Why:** Input-cache pricing and multi-turn quality require continued sessions; `/reset` is the user-facing cold start.
 
@@ -361,3 +388,19 @@ Every product agent turn receives an **Agent Operating Envelope** (compiled app-
 **Out of scope (later):** Full ControlPlan unification, live-read-only (no isolation) Q&A, round-table multi-group buses, sticky delta receipts, conversation memory store.
 
 **Status:** Accepted (partial ship). Spec: [UX.md](./UX.md), `src/orchestrator/builtin_recipes.ts`, `src/orchestrator/agent_context/`.
+
+---
+
+## D036 — Round table (separate surface; tickets-only output; export to chat)
+
+**Decision:** Round table is a **new product section**, not a chat mode and not a change to the chat composer. Groups of agents (≥2 groups, ≥2 members each, variable sizes later) collaborate on a typed bus-style event stream with visible discussion UI and green/red settlement ticks.
+
+**Finalize rule:** A room only completes with a **structured ticket board** (same plan/ticket model as Chat). No Apply and no code-write path from the table in v1 (plan-only arena).
+
+**Export to Chat:** Settled tickets can be carried into Chat as:
+- **New conversation** — create chat with this plan attached (`approvalStatus: draft` unless user approves at handoff), or
+- **Existing conversation** — **replace the current draft board** with the round-table board (**option A**). Do not merge-by-id or append in v1.
+
+**Why:** Keeps chat simple (workflow + execute) while giving a distinctive multi-group planning experience. Tickets are the only machine-checkable finish line; chat remains the place to Ship carefully / Apply. Replace-draft avoids ambiguous board merges.
+
+**Status:** Accepted. v1 implementation: `src/orchestrator/round_table.ts`, Flutter `RoundTablePage` + left-rail entry, export APIs.

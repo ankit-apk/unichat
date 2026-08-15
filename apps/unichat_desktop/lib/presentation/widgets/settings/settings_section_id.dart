@@ -10,6 +10,14 @@ enum SettingsSectionId {
 }
 
 extension SettingsSectionIdX on SettingsSectionId {
+  static const List<SettingsSectionId> visible = [
+    SettingsSectionId.general,
+    SettingsSectionId.connection,
+    SettingsSectionId.agents,
+    SettingsSectionId.pipeline,
+    SettingsSectionId.workspace,
+  ];
+
   String get label {
     switch (this) {
       case SettingsSectionId.general:
@@ -38,7 +46,7 @@ extension SettingsSectionIdX on SettingsSectionId {
       case SettingsSectionId.agents:
         return 'ACP CLIs UniChat can spawn';
       case SettingsSectionId.pipeline:
-        return 'Editor ⇄ reviewer slots and defaults';
+        return 'Default proposer and reviewer seats';
       case SettingsSectionId.personas:
         return 'Named specialists over a CLI';
       case SettingsSectionId.workflows:

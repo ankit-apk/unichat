@@ -21,12 +21,14 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isUser = message.actor == TimelineActor.user ||
-        message.kind == 'user_prompt';
+    final isUser =
+        message.actor == TimelineActor.user || message.kind == 'user_prompt';
+    final namedAgent = message.payload?['agentName']?.toString();
     final actorLabel = switch (message.actor) {
       TimelineActor.user => 'You',
       TimelineActor.grok => 'Grok',
       TimelineActor.codex => 'Codex',
+      TimelineActor.agent => namedAgent ?? 'Agent',
       TimelineActor.orchestrator => 'UniChat',
       TimelineActor.system =>
         message.kind == 'final_reply' ? 'UniChat' : 'System',
@@ -35,57 +37,80 @@ class MessageBubble extends StatelessWidget {
     final text = message.displayText;
     final hasText = text.trim().isNotEmpty;
 
+    final isSystem =
+        message.actor == TimelineActor.system ||
+        message.actor == TimelineActor.orchestrator;
+    final uni = context.uni;
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
-      child: Row(
-        mainAxisAlignment:
-            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * 0.52,
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
+      child: Align(
+        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Column(
+            crossAxisAlignment: isUser
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              Text(
+                actorLabel,
+                style: GoogleFonts.outfit(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: isUser ? uni.muted : uni.textSoft,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment:
-                    isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    actorLabel,
-                    style: GoogleFonts.outfit(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: context.uni.muted,
-                      letterSpacing: 0.02,
+              const SizedBox(height: 5),
+              if (!hasText)
+                const SizedBox.shrink()
+              else if (isUser)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: uni.userMsgBg,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(12),
+                      topRight: Radius.circular(12),
+                      bottomLeft: Radius.circular(12),
+                      bottomRight: Radius.circular(4),
                     ),
+                    border: Border.all(color: uni.borderSoft),
                   ),
-                  const SizedBox(height: 5),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: isUser
-                          ? context.uni.userMsgBg
-                          : context.uni.systemBg,
-                      borderRadius: BorderRadius.circular(UniPalette.radiusLg),
-                      border: Border.all(color: context.uni.border),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
+                    child: _UserMessageBody(text: text),
+                  ),
+                )
+              else if (isSystem)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: uni.systemBg,
+                    borderRadius: BorderRadius.circular(UniPalette.radius),
+                    border: Border.all(color: uni.border),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Text(
+                      text,
+                      style: GoogleFonts.outfit(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: uni.muted,
                       ),
-                      child: hasText
-                          ? (isUser
-                              ? _UserMessageBody(text: text)
-                              : _AgentMarkdownBody(text: text))
-                          : const SizedBox.shrink(),
                     ),
                   ),
-                ],
-              ),
-            ),
+                )
+              else
+                _AgentMarkdownBody(text: text),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -163,7 +188,10 @@ class _AgentMarkdownBody extends StatelessWidget {
           color: uni.panelSoft,
           borderRadius: BorderRadius.circular(6),
           border: Border(
-            left: BorderSide(color: uni.accent.withValues(alpha: 0.65), width: 3),
+            left: BorderSide(
+              color: uni.accent.withValues(alpha: 0.65),
+              width: 3,
+            ),
           ),
         ),
         listBullet: bodyStyle,
@@ -175,12 +203,13 @@ class _AgentMarkdownBody extends StatelessWidget {
         tableHead: bodyStyle.copyWith(fontWeight: FontWeight.w600),
         tableBody: bodyStyle,
         tableBorder: TableBorder.all(color: uni.border, width: 1),
-        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        tableCellsPadding: const EdgeInsets.symmetric(
+          horizontal: 8,
+          vertical: 5,
+        ),
         tableCellsDecoration: BoxDecoration(color: uni.panelSoft),
         horizontalRuleDecoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: uni.border, width: 1),
-          ),
+          border: Border(top: BorderSide(color: uni.border, width: 1)),
         ),
       ),
       builders: <String, MarkdownElementBuilder>{
@@ -247,13 +276,14 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
 
     if (!isBlock) {
       final uni = context.uni;
-      final style = (preferredStyle ??
-              GoogleFonts.robotoMono(
-                fontSize: 12.5,
-                height: 1.4,
-                color: uni.textSoft,
-              ))
-          .copyWith(backgroundColor: Colors.transparent);
+      final style =
+          (preferredStyle ??
+                  GoogleFonts.robotoMono(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: uni.textSoft,
+                  ))
+              .copyWith(backgroundColor: Colors.transparent);
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
         decoration: BoxDecoration(
@@ -265,7 +295,8 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
     }
 
     final theme = isDark ? atomOneDarkTheme : githubTheme;
-    final rootBg = theme['root']?.backgroundColor ??
+    final rootBg =
+        theme['root']?.backgroundColor ??
         (isDark ? const Color(0xFF282C34) : const Color(0xFFF8F8F8));
 
     // HighlightView requires a non-null language; bare fences / multi-line
@@ -285,10 +316,7 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
             language: highlightLang,
             theme: theme,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            textStyle: GoogleFonts.robotoMono(
-              fontSize: 12.5,
-              height: 1.5,
-            ),
+            textStyle: GoogleFonts.robotoMono(fontSize: 12.5, height: 1.5),
           ),
         ),
       ),

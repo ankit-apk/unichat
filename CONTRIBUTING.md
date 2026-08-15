@@ -84,7 +84,8 @@ test: auth middleware Host/Origin guard
 | OS sandbox spawn | `src/sandbox/` |
 | SQLite store | `src/store/` |
 | HTTP API + auth | `src/server.ts`, `src/server/` |
-| Web UI | `src/ui/` |
+| Web UI (Flutter) | `apps/unichat_desktop/` (`flutter build web`) |
+| Legacy JS UI | `src/ui/` |
 | CLI | `src/cli.ts` |
 
 ## Security reports

@@ -39,19 +39,13 @@ export function createAuthMiddleware(token: string) {
       next();
       return;
     }
-    // Public read-only endpoints
+    // Public read-only endpoints. Flutter web loads fonts/wasm/json without
+    // Authorization headers; blocking them replaces MaterialIcons with 401 JSON
+    // and every Icon() renders as a missing-glyph box.
     const p = req.path;
     if (
-      req.method === "GET" &&
-      (p === "/api/health" ||
-        p === "/" ||
-        p.startsWith("/styles") ||
-        p.startsWith("/app.js") ||
-        p.endsWith(".css") ||
-        p.endsWith(".js") ||
-        p.endsWith(".html") ||
-        p.endsWith(".ico") ||
-        p.endsWith(".map"))
+      (req.method === "GET" || req.method === "HEAD") &&
+      (p === "/api/health" || !p.startsWith("/api"))
     ) {
       next();
       return;
@@ -135,6 +129,14 @@ export function createOriginGuard() {
         const u = new URL(origin);
         if (!allowedHosts.has(u.hostname.toLowerCase())) {
           res.status(403).json({ error: `Forbidden origin: ${origin}` });
+          return;
+        }
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Unichat-Token");
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        if (req.method === "OPTIONS") {
+          res.sendStatus(204);
           return;
         }
       } catch {

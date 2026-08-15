@@ -47,4 +47,26 @@ void main() {
     );
     expect(displayTextForEvent(e), 'full agent answer');
   });
+
+  test('review_reply shows formatted fullText not a truncated summary', () {
+    final e = evt(
+      kind: 'review_reply',
+      actor: TimelineActor.agent,
+      summary: 'aligned: ok',
+      payload: {
+        'fullText': '**Looks solid.** The Go path is right.\n\n- **low:** Mention wrapping',
+      },
+    );
+    expect(displayTextForEvent(e), contains('Looks solid'));
+    expect(displayTextForEvent(e), isNot(contains('"status"')));
+  });
+
+  test('review_reply is a reviewer chat bubble', () {
+    expect(
+      isChatTranscriptEvent(
+        evt(kind: 'review_reply', actor: TimelineActor.agent),
+      ),
+      isTrue,
+    );
+  });
 }

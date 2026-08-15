@@ -22,57 +22,42 @@ class PipelineSection extends StatelessWidget {
                 ),
               ]
             : agents
-                .map(
-                  (a) => DropdownMenuItem(
-                    value: a.id,
-                    child: Text('${a.name} (${a.id})'),
-                  ),
-                )
-                .toList();
+                  .map(
+                    (a) => DropdownMenuItem(
+                      value: a.id,
+                      child: Text('${a.name} (${a.id})'),
+                    ),
+                  )
+                  .toList();
 
         return SettingsPanel(
           title: 'Pipeline',
-          description: 'Editor ⇄ reviewer slots and safety defaults.',
+          description: 'Default proposer and reviewer seats for new chats.',
           child: SettingsCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SettingsFieldLabel('Editor (primary)'),
+                const SettingsFieldLabel('Default proposer'),
                 DropdownButtonFormField<String>(
                   // ignore: deprecated_member_use
                   value: agents.any((a) => a.id == s.editorAgentId)
                       ? s.editorAgentId
-                      : (agents.isNotEmpty
-                          ? agents.first.id
-                          : s.editorAgentId),
+                      : (agents.isNotEmpty ? agents.first.id : s.editorAgentId),
                   items: agentItems,
                   onChanged: (v) {
                     if (v != null) cubit.patchPipeline(editorAgentId: v);
                   },
                 ),
                 const SizedBox(height: 16),
-                const SettingsFieldLabel('Reviewer'),
-                DropdownButtonFormField<String?>(
+                const SettingsFieldLabel('Default reviewer'),
+                DropdownButtonFormField<String>(
                   // ignore: deprecated_member_use
-                  value: s.reviewerAgentId,
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('None — skip review'),
-                    ),
-                    ...agents.map(
-                      (a) => DropdownMenuItem<String?>(
-                        value: a.id,
-                        child: Text('${a.name} (${a.id})'),
-                      ),
-                    ),
-                  ],
+                  value: agents.any((a) => a.id == s.reviewerAgentId)
+                      ? s.reviewerAgentId!
+                      : (agents.isNotEmpty ? agents.first.id : s.editorAgentId),
+                  items: agentItems,
                   onChanged: (v) {
-                    if (v == null) {
-                      cubit.patchPipeline(clearReviewer: true);
-                    } else {
-                      cubit.patchPipeline(reviewerAgentId: v);
-                    }
+                    if (v != null) cubit.patchPipeline(reviewerAgentId: v);
                   },
                 ),
                 const SizedBox(height: 16),
@@ -99,13 +84,13 @@ class PipelineSection extends StatelessWidget {
                     ),
                   ],
                 ),
-                SwitchListTile(
+                const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Skip second-agent review on Execute'),
-                  subtitle: const Text('Advanced — less safe'),
-                  value: s.skipReviewDefault,
-                  onChanged: (v) =>
-                      cubit.patchPipeline(skipReviewDefault: v),
+                  leading: Icon(Icons.verified_user_outlined),
+                  title: Text('Concrete review is required for file changes'),
+                  subtitle: Text(
+                    'Ship carefully cannot skip review or the final stable-tree check.',
+                  ),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -119,8 +104,7 @@ class PipelineSection extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Notification sounds'),
                   value: s.notificationSounds,
-                  onChanged: (v) =>
-                      cubit.patchPipeline(notificationSounds: v),
+                  onChanged: (v) => cubit.patchPipeline(notificationSounds: v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -128,12 +112,13 @@ class PipelineSection extends StatelessWidget {
                   value: s.clarifyFirst,
                   onChanged: (v) => cubit.patchPipeline(clarifyFirst: v),
                 ),
-                SwitchListTile(
+                const ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Review plan with second agent'),
-                  value: s.reviewPlanWithSecondAgent,
-                  onChanged: (v) =>
-                      cubit.patchPipeline(reviewPlanWithSecondAgent: v),
+                  leading: Icon(Icons.fact_check_outlined),
+                  title: Text('Review after the proposer finishes'),
+                  subtitle: Text(
+                    'Read-only answers and plans offer the selected reviewer in the run card. File changes still require concrete review.',
+                  ),
                 ),
               ],
             ),

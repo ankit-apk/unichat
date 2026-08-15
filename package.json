@@ -32,6 +32,8 @@
   },
   "scripts": {
     "build": "tsc && node scripts/copy-ui.mjs",
+    "build:ui": "cd apps/unichat_desktop && flutter build web --release --base-href /",
+    "build:full": "npm run build:ui && npm run build",
     "dev": "tsx src/cli.ts",
     "start": "node dist/cli.js",
     "test": "vitest run",
@@ -40,7 +42,8 @@
     "smoke": "bash scripts/live-smoke.sh",
     "reliability": "tsx src/cli.ts reliability",
     "typecheck": "tsc --noEmit",
-    "ui:dev": "tsx src/cli.ts serve --dev"
+    "ui:dev": "tsx src/cli.ts serve --dev",
+    "ui:flutter": "cd apps/unichat_desktop && flutter run -d chrome --web-port 8888"
   },
   "engines": {
     "node": ">=20"

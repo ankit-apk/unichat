@@ -1,5 +1,6 @@
 import '../../core/utils/result.dart';
 import '../entities/conversation.dart';
+import '../entities/agent_profile.dart';
 import '../entities/diff.dart';
 import '../entities/run.dart';
 import '../entities/timeline_event.dart';
@@ -20,7 +21,10 @@ class StartRunParams {
     this.maxRounds,
     this.autoApply,
     this.autoApprovePermissions,
+    this.clarifyFirst,
     this.forceNewSessions = false,
+    this.proposer,
+    this.reviewer,
   });
 
   final String folder;
@@ -29,6 +33,7 @@ class StartRunParams {
   final String? title;
   final ConversationMode? mode;
   final String? workflowId;
+
   /// Workflow-first id: builtin.* or custom Team Recipe id.
   final String? recipeId;
   final String? ticketId;
@@ -37,7 +42,10 @@ class StartRunParams {
   final int? maxRounds;
   final bool? autoApply;
   final bool? autoApprovePermissions;
+  final bool? clarifyFirst;
   final bool forceNewSessions;
+  final AgentSelectionEntity? proposer;
+  final AgentSelectionEntity? reviewer;
 }
 
 /// Port for runs: start (NDJSON), apply, cancel, lookup.
@@ -48,6 +56,18 @@ abstract class RunRepository {
 
   /// Opens POST /api/runs and yields parsed timeline events until the stream ends.
   Stream<TimelineEventEntity> startRun(StartRunParams params);
+
+  /// User-triggered second opinion after a read-only proposer response.
+  Stream<TimelineEventEntity> reviewRun(
+    String runId, {
+    AgentSelectionEntity? reviewer,
+  });
+
+  /// Mint executor tickets from a completed prose plan.
+  Stream<TimelineEventEntity> createTickets(
+    String runId, {
+    AgentSelectionEntity? proposer,
+  });
 
   /// Apply patch. Empty [paths] means apply-all is forbidden by UI — pass
   /// explicit paths for selective apply, or null for full bundle when allowed.

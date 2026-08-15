@@ -45,9 +45,9 @@ class AgentsSection extends StatelessWidget {
                                     children: [
                                       Text(
                                         a.name,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
                                       ),
                                       const SizedBox(width: 8),
                                       if (a.isBuiltin)
@@ -68,18 +68,41 @@ class AgentsSection extends StatelessWidget {
                                   const SizedBox(height: 4),
                                   Text(
                                     '${a.command}${a.args.isNotEmpty ? ' ${a.args.join(' ')}' : ''}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          fontFamily: 'monospace',
-                                        ),
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(fontFamily: 'monospace'),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     'Roles: ${a.rolesAllowed.join(', ')} · id: ${a.id}',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: state.loading
+                                            ? null
+                                            : () => context
+                                                  .read<SettingsCubit>()
+                                                  .refreshAgentModels(a.id),
+                                        icon: const Icon(
+                                          Icons.refresh,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Load models'),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        a.models.isEmpty
+                                            ? 'Using profile default'
+                                            : '${a.models.length} model(s) available',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),

@@ -2,7 +2,7 @@
 
 Captured product ideas — not scheduled. When picking one up, turn it into a short decision/spec before coding.
 
-**Status (2026-08-07):** Items **1–14** largely shipped in product (modes, models chrome, diff viewer, plan/tickets, git chip, personas/workflows, Super-inspired shell). See [STRATEGY.md](STRATEGY.md) for production 0.2 (synthesis, evidence, stock gates on workflow). Remaining wishlist is polish + phase 10 parallel isolations.
+**Status (2026-08-12):** Items **1–15** largely shipped. D037 adds conversation-level proposer/reviewer model selection, sticky model/access session variants, and explicit post-response review. See [PRODUCT_IMPROVEMENTS.md](PRODUCT_IMPROVEMENTS.md) for the prioritized next roadmap; this file remains the historical idea ledger.
 
 ---
 
@@ -96,7 +96,7 @@ Flow:
 | 7 | Tickets page UI redesign | **Done** — roomy columns + tabs |
 | 8 | Detailed live progress view | **Done** — header live-stage + step chips |
 | 9 | Requirement clarity (ask back) | **Done** — Settings/composer “Clarify first” |
-| 10 | Optional second-agent plan review | **Done** — Settings/composer “Review plan” |
+| 10 | Optional second-agent plan review | **Superseded / improved** — plan finishes first, then the run card offers the selected reviewer |
 | 11 | Tickets: git-tree / yields view | **Done** — Roadmap tab (`depends_on` / `yields`) |
 | 12 | “Do not ask permissions” option | **Done** — named Pipeline setting |
 | 13 | Notification tones | **Done** — soft WebAudio cues + toggle |

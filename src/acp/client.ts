@@ -12,6 +12,68 @@ import type { AcpCapabilities, AgentConfig, AgentRole } from "../types.js";
 import { assertInsideRoot, PathEscapeError } from "../util/paths.js";
 import { v4 as uuid } from "uuid";
 
+export interface SessionConfigResolution {
+  supported: boolean;
+  request?: {
+    configId: string;
+    value: string | boolean;
+    type?: "boolean";
+  };
+  error?: string;
+}
+
+/** Resolve a desired value against the ACP v1 options returned by new/load. */
+export function resolveSessionConfigRequest(
+  rawOptions: unknown,
+  configId: string,
+  value: unknown,
+): SessionConfigResolution {
+  const options = Array.isArray(rawOptions) ? rawOptions : [];
+  const candidates = options.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === "object",
+  );
+  const desiredCategory =
+    configId === "model"
+      ? "model"
+      : configId === "thought_level" || configId.includes("reason")
+        ? "thought_level"
+        : undefined;
+  const option =
+    candidates.find((item) => item.id === configId) ??
+    (desiredCategory
+      ? candidates.find((item) => item.category === desiredCategory)
+      : undefined);
+  if (!option) return { supported: false };
+
+  const matchedId = String(option.id ?? configId);
+  const type = option.type === "boolean" ? "boolean" : "select";
+  if (type === "boolean") {
+    if (typeof value !== "boolean") {
+      return {
+        supported: true,
+        error: `Session option "${matchedId}" requires a boolean value`,
+      };
+    }
+    if (option.currentValue === value) return { supported: true };
+    return {
+      supported: true,
+      request: { configId: matchedId, value, type: "boolean" },
+    };
+  }
+  if (typeof value !== "string") {
+    return {
+      supported: true,
+      error: `Session option "${matchedId}" requires a string value`,
+    };
+  }
+  if (option.currentValue === value) return { supported: true };
+  return {
+    supported: true,
+    request: { configId: matchedId, value },
+  };
+}
+
 export interface AcpClientOptions {
   agent: AgentConfig;
   /** Filesystem roots allowed for this session (absolute) */
@@ -67,6 +129,7 @@ export class AcpClient extends EventEmitter {
   private caps: AcpCapabilities | null = null;
   private readonly timeoutMs: number;
   private closed = false;
+  private sessionConfigOptions: unknown[] = [];
 
   /** Live message reduction for current turn */
   private messageBuffers = new Map<string, string>();
@@ -118,6 +181,11 @@ export class AcpClient extends EventEmitter {
 
   getRole(): AgentRole {
     return this.opts.agent.role;
+  }
+
+  /** Sticky sessions may start interactive, then a later RO turn should not block. */
+  setAutoApprovePermissions(value: boolean): void {
+    this.opts.autoApprovePermissions = value;
   }
 
   private onLine(line: string): void {
@@ -435,6 +503,7 @@ export class AcpClient extends EventEmitter {
         clientCapabilities: {
           fs: { readTextFile: true, writeTextFile: true },
           terminal: false,
+          session: { configOptions: { boolean: {} } },
         },
         clientInfo: {
           name: "unichat",
@@ -496,9 +565,13 @@ export class AcpClient extends EventEmitter {
     const result = (await this.request("session/new", {
       cwd: this.opts.cwd,
       mcpServers,
-    })) as { sessionId?: string };
+    })) as { sessionId?: string; configOptions?: unknown[] | null };
     if (!result.sessionId) throw new Error("session/new missing sessionId");
     this.sessionId = result.sessionId;
+    this.sessionConfigOptions = Array.isArray(result.configOptions)
+      ? result.configOptions
+      : [];
+    await this.applyConfiguredSessionOptions();
     return this.sessionId;
   }
 
@@ -515,19 +588,90 @@ export class AcpClient extends EventEmitter {
     const buffered: unknown[] = [];
     const onUp = (u: unknown) => buffered.push(u);
     this.on("update", onUp);
+    let result: { configOptions?: unknown[] | null } | undefined;
     try {
-      await this.request("session/load", {
+      result = (await this.request("session/load", {
         sessionId,
         cwd: this.opts.cwd,
         mcpServers: [],
-      });
-      this.sessionId = sessionId;
-      return buffered;
+      })) as { configOptions?: unknown[] | null };
     } catch (e) {
       // mid-load failure: caller keeps previous projection
       throw e;
     } finally {
       this.off("update", onUp);
+    }
+    this.sessionId = sessionId;
+    this.sessionConfigOptions = Array.isArray(result?.configOptions)
+      ? result.configOptions
+      : [];
+    await this.applyConfiguredSessionOptions();
+    return buffered;
+  }
+
+  private async applyConfiguredSessionOptions(): Promise<void> {
+    if (!this.sessionId) return;
+    const priority = (id: string) => {
+      const options = this.sessionConfigOptions.filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === "object",
+      );
+      const option =
+        options.find((item) => item.id === id) ??
+        (id === "model"
+          ? options.find((item) => item.category === "model")
+          : undefined);
+      if (id === "model" || option?.category === "model") return 0;
+      if (
+        id === "thought_level" ||
+        id.includes("reason") ||
+        option?.category === "thought_level"
+      ) {
+        return 1;
+      }
+      return 2;
+    };
+    const desired = Object.entries(this.opts.agent.sessionConfig ?? {}).sort(
+      ([a], [b]) => priority(a) - priority(b),
+    );
+    const required = new Set(this.opts.agent.requiredSessionConfig ?? []);
+    for (const [configId, value] of desired) {
+      if (value === null || Array.isArray(value) || typeof value === "number") {
+        if (required.has(configId)) {
+          throw new Error(
+            `Selected session option "${configId}" has an unsupported ACP v1 value`,
+          );
+        }
+        continue;
+      }
+      const resolved = resolveSessionConfigRequest(
+        this.sessionConfigOptions,
+        configId,
+        value,
+      );
+      if (!resolved.supported) {
+        if (required.has(configId)) {
+          throw new Error(
+            `Agent did not advertise selected session option "${configId}"`,
+          );
+        }
+        continue;
+      }
+      required.delete(configId);
+      if (resolved.error) throw new Error(resolved.error);
+      if (!resolved.request) continue;
+      const response = (await this.request("session/set_config_option", {
+        sessionId: this.sessionId,
+        ...resolved.request,
+      })) as { configOptions?: unknown[] };
+      if (Array.isArray(response.configOptions)) {
+        this.sessionConfigOptions = response.configOptions;
+      }
+    }
+    if (required.size) {
+      throw new Error(
+        `Agent did not advertise selected session option(s): ${[...required].join(", ")}`,
+      );
     }
   }
 

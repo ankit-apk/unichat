@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../injection.dart';
 import '../bloc/diff/diff_cubit.dart';
+import '../bloc/round_table/round_table_cubit.dart';
 import '../pages/diff_page.dart';
 import '../pages/home_page.dart';
+import '../pages/round_table_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/tickets_page.dart';
 
@@ -32,6 +34,16 @@ final appRouter = GoRouter(
           path: 'tickets',
           name: 'tickets',
           builder: (context, state) => const TicketsPage(),
+        ),
+        GoRoute(
+          path: 'round-table',
+          name: 'round-table',
+          builder: (context, state) {
+            return BlocProvider(
+              create: (_) => getIt<RoundTableCubit>(),
+              child: const RoundTablePage(),
+            );
+          },
         ),
         GoRoute(
           path: 'diff/:runId',

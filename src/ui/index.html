@@ -20,6 +20,25 @@
     </div>
   </div>
 
+  <div id="seat-pick-modal" class="modal" hidden>
+    <div class="modal-card perm-card">
+      <h3 id="seat-pick-title">Choose a model</h3>
+      <p id="seat-pick-detail" class="muted"></p>
+      <label class="model-picker-field">
+        <span id="seat-pick-primary-label">Model</span>
+        <select id="seat-pick-primary"></select>
+      </label>
+      <label class="model-picker-field" id="seat-pick-secondary-wrap" hidden>
+        <span>Concrete reviewer</span>
+        <select id="seat-pick-secondary"></select>
+      </label>
+      <div class="perm-options">
+        <button type="button" class="primary" id="seat-pick-confirm">Continue</button>
+        <button type="button" class="ghost" id="seat-pick-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div id="app" class="super-shell">
     <!-- LEFT: project + sessions (Super worktree sidebar) -->
     <aside class="sidebar left-rail">
@@ -75,8 +94,6 @@
         <button type="button" class="settings-nav active" data-settings-section="general">General</button>
         <button type="button" class="settings-nav" data-settings-section="agents">Agents</button>
         <button type="button" class="settings-nav" data-settings-section="pipeline">Pipeline</button>
-        <button type="button" class="settings-nav" data-settings-section="personas">Personas</button>
-        <button type="button" class="settings-nav" data-settings-section="workflows">Team recipes</button>
         <button type="button" class="settings-nav" data-settings-section="workspace">Workspace</button>
       </div>
 
@@ -141,7 +158,9 @@
             <div class="run-summary-actions">
               <button id="btn-approve-plan" class="primary" type="button" hidden>Approve plan</button>
               <button id="btn-request-plan-changes" class="secondary" type="button" hidden>Request changes</button>
-              <button id="btn-execute-next" class="primary" type="button" hidden>Execute next ticket</button>
+              <button id="btn-execute-next" class="primary" type="button" hidden>Execute</button>
+              <button id="btn-review-response" class="primary" type="button" hidden>Get reviewed</button>
+              <button id="btn-create-tickets" class="secondary" type="button" hidden>Create tickets</button>
               <button id="btn-diff" class="secondary" type="button" hidden>Review changes</button>
               <button id="btn-apply" class="primary" type="button" hidden>Apply to project</button>
               <button id="btn-force-apply" class="ghost" type="button" hidden title="Overwrite drifted conflict paths">Force apply</button>
@@ -161,18 +180,57 @@
               <div id="process-log" class="process-log" hidden></div>
             </div>
             <div class="composer-shell">
-              <textarea id="prompt" rows="2" placeholder="Message UniChat…" aria-label="Message"></textarea>
+              <div class="composer-input-wrap">
+                <textarea id="prompt" rows="2" placeholder="Ask anything, design a plan, or describe changes to implement…" aria-label="Message prompt"></textarea>
+              </div>
               <div class="composer-toolbar">
                 <div class="composer-toolbar-left">
-                  <label class="composer-mode-control" id="recipe-control">
-                    <span class="sr-only">Workflow</span>
-                    <select id="chat-recipe" aria-label="Workflow" title="How this message is handled">
-                      <option value="builtin.smart">Smart</option>
-                      <option value="builtin.quick_qa">Quick Q&amp;A</option>
-                      <option value="builtin.plan_change">Plan a change</option>
-                      <option value="builtin.ship_carefully">Ship carefully</option>
+                  <div class="composer-pill-control" id="recipe-control">
+                    <select id="chat-recipe" aria-label="Mode" title="Ask or Plan">
+                      <option value="builtin.quick_qa">Ask</option>
+                      <option value="builtin.plan_change">Plan</option>
                     </select>
-                  </label>
+                  </div>
+
+                  <details class="model-picker-details" id="model-picker-details">
+                    <summary class="model-pill-trigger" id="model-pill-trigger" title="Initial model">
+                      <span class="model-pill-icon">⚡</span>
+                      <span class="model-pill-labels">
+                        <span id="model-proposer-pill-text" class="proposer-text">Grok</span>
+                      </span>
+                      <span class="model-pill-chevron">▾</span>
+                    </summary>
+                    <div class="model-picker-popover">
+                      <div class="model-picker-header">
+                        <strong>Initial model</strong>
+                        <span class="muted">Answers or writes the plan first</span>
+                      </div>
+                      <div class="model-picker-field">
+                        <div class="model-field-header">
+                          <label for="chat-proposer">Model</label>
+                        </div>
+                        <select id="chat-proposer" aria-label="Initial model" title="Model that answers or plans first"></select>
+                      </div>
+                      <select id="chat-reviewer" hidden aria-hidden="true" tabindex="-1"></select>
+                      <p class="model-picker-hint">
+                        Reviewer and executor are chosen when you Get reviewed or Execute.
+                      </p>
+                    </div>
+                  </details>
+
+                  <!-- Options Popover -->
+                  <details class="composer-more" id="composer-more">
+                    <summary class="composer-more-summary" title="Prompt options">
+                      <span>⚙ Options</span>
+                    </summary>
+                    <div class="composer-more-panel">
+                      <label class="check-row compact-check" title="Ask clarifying questions first">
+                        <input id="opt-clarify" type="checkbox" />
+                        <span>Clarify requirements first</span>
+                      </label>
+                    </div>
+                  </details>
+
                   <!-- Hidden legacy mode/workflow selects for API parity + advanced sync -->
                   <select id="chat-mode" hidden aria-hidden="true" tabindex="-1">
                     <option value="auto">Auto</option>
@@ -185,36 +243,22 @@
                   <select id="chat-workflow" hidden aria-hidden="true" tabindex="-1">
                     <option value="">—</option>
                   </select>
-                  <details class="composer-more" id="composer-more">
-                    <summary class="composer-more-summary">Options</summary>
-                    <div class="composer-more-panel">
-                      <label class="check-row compact-check" title="Ask clarifying questions first">
-                        <input id="opt-clarify" type="checkbox" />
-                        <span>Clarify first</span>
-                      </label>
-                      <label class="check-row compact-check" id="opt-plan-review-wrap" title="Second agent reviews the plan">
-                        <input id="opt-plan-review" type="checkbox" checked />
-                        <span>Second agent reviews plan</span>
-                      </label>
-                      <label class="check-row compact-check" id="opt-ask-review-wrap" title="Second agent reviews Ask answers">
-                        <input id="opt-ask-review" type="checkbox" />
-                        <span>Second agent reviews answer</span>
-                      </label>
-                    </div>
-                  </details>
                 </div>
                 <div class="composer-toolbar-right">
+                  <span class="composer-hint muted">⌘↵ to send</span>
                   <button id="btn-stop" class="secondary danger-action" type="button" hidden>Stop</button>
-                  <button id="btn-run" class="send-button" type="button" aria-label="Send">
+                  <button id="btn-run" class="send-button" type="button" aria-label="Send message" title="Send message (⌘↵)">
                     <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 2.5 3 11h3.2v3h3.6v-3H13L8 2.5z"/></svg>
                   </button>
                 </div>
               </div>
               <p class="composer-cast-strip" id="composer-cast-strip" hidden></p>
             </div>
-            <p class="safety-state" id="safety-state" role="status">Ready</p>
-            <p id="isolation-note" class="sr-only">Safety state</p>
-            <span id="status" class="sr-only" aria-live="polite"></span>
+            <div class="composer-footer">
+              <span class="safety-state" id="safety-state" role="status">Ready</span>
+              <p id="isolation-note" class="sr-only">Safety state</p>
+              <span id="status" class="sr-only" aria-live="polite"></span>
+            </div>
           </footer>
         </div>
       </div>
@@ -286,7 +330,7 @@
       <header class="top">
         <div class="top-copy">
           <h2>Settings</h2>
-          <p class="muted" id="settings-subtitle">Agents, pipeline, personas, team recipes, workspace</p>
+      <p class="muted" id="settings-subtitle">Agents, pipeline, workspace</p>
         </div>
         <div class="actions">
           <button id="btn-settings-save" class="primary" type="button">Save changes</button>
@@ -329,32 +373,26 @@
         <section class="settings-section" data-section="pipeline" id="sec-pipeline" hidden>
           <div class="settings-card">
             <h3>Pipeline</h3>
-            <p class="section-desc">Editor ⇄ Reviewer slots and defaults.</p>
+            <p class="section-desc">Default proposer and reviewer seats for new conversations.</p>
             <div class="form-grid">
-              <label>Editor (primary)
+              <label>Default proposer
                 <select id="set-editor"></select>
               </label>
-              <label>Reviewer
-                <select id="set-reviewer">
-                  <option value="">None — skip review</option>
-                </select>
+              <label>Default reviewer
+                <select id="set-reviewer"></select>
               </label>
               <label>Max revision rounds
                 <input id="set-max-rounds" type="number" min="1" max="20" step="1" />
               </label>
               <label>Default intent
                 <select id="set-default-mode">
-                  <option value="auto">Auto</option>
-                  <option value="ask">Ask (read-only)</option>
-                  <option value="execute">Execute</option>
+                  <option value="ask">Ask</option>
                   <option value="plan">Plan</option>
-                  <option value="tickets">Tickets</option>
                 </select>
               </label>
-              <label class="check-row">
-                <input id="set-skip-review" type="checkbox" />
-                <span>Skip second-agent review on Execute</span>
-              </label>
+              <p class="hint">
+                Ship carefully always reviews concrete file changes before Apply.
+              </p>
               <label class="check-row">
                 <input id="set-auto-approve-perms" type="checkbox" />
                 <span><strong>Do not ask permissions</strong> — auto-approve tool prompts</span>
@@ -367,10 +405,9 @@
                 <input id="set-clarify-first" type="checkbox" />
                 <span>Clarify first when scope is ambiguous</span>
               </label>
-              <label class="check-row">
-                <input id="set-review-plan" type="checkbox" />
-                <span>Review plan with second agent</span>
-              </label>
+              <p class="hint">
+                Ask and Plan offer Get reviewed after the first reply. Execute still requires concrete-state review.
+              </p>
             </div>
           </div>
         </section>

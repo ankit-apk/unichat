@@ -1,6 +1,6 @@
 # UniChat Desktop (Flutter)
 
-Native **macOS / Windows / Linux** client for [UniChat](../../README.md).
+Native **macOS / Windows / Linux** client, and the **default browser webapp**, for [UniChat](../../README.md).
 
 This app is a **clean-architecture UI shell**. Isolation, ACP agents, gates, and journaled apply stay in the Node server:
 

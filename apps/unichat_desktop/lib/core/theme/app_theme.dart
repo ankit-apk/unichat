@@ -58,33 +58,37 @@ class UniPalette extends ThemeExtension<UniPalette> {
   static const rightW = 280.0;
   static const radius = 8.0;
   static const radiusLg = 12.0;
+  static const radiusXl = 16.0;
   static const radiusPill = 999.0;
+
+  /// Web send control (`--accent-gradient` in `src/ui/styles.css`).
+  static const sendGradient = [Color(0xFF6366F1), Color(0xFF8B5CF6)];
 
   /// Web dark tokens (`html[data-theme="dark"]`).
   static const dark = UniPalette(
-    bg: Color(0xFF111111),
-    bgElevated: Color(0xFF171717),
-    panel: Color(0xFF1C1C1C),
-    panelSoft: Color(0xFF171717),
-    panelHover: Color(0xFF242424),
-    panelActive: Color(0xFF2A2A2A),
-    border: Color(0x1FFFFFFF),
+    bg: Color(0xFF0C0D12),
+    bgElevated: Color(0xFF12141C),
+    panel: Color(0xFF161822),
+    panelSoft: Color(0xFF14161F),
+    panelHover: Color(0xFF1E212F),
+    panelActive: Color(0xFF25293A),
+    border: Color(0x14FFFFFF),
     borderSoft: Color(0x0DFFFFFF),
-    borderStrong: Color(0x1AFFFFFF),
-    text: Color(0xFFF5F5F5),
-    textSoft: Color(0xFFE8E8E8),
-    muted: Color(0x66FFFFFF),
-    mutedStrong: Color(0x99FFFFFF),
-    accent: Color(0xFF3668A1),
-    accentSoft: Color(0x2E3668A1),
-    success: Color(0xFF3FB950),
-    danger: Color(0xFFF85149),
-    warning: Color(0xFFD29922),
-    teal: Color(0xFF39C5CF),
-    inputBg: Color(0xFF141414),
-    composerBg: Color(0xFF1A1A1A),
-    userMsgBg: Color(0xFF242424),
-    systemBg: Color(0xFF1A1A1A),
+    borderStrong: Color(0x24FFFFFF),
+    text: Color(0xFFF8FAFC),
+    textSoft: Color(0xFFE2E8F0),
+    muted: Color(0xFF94A3B8),
+    mutedStrong: Color(0xFFCBD5E1),
+    accent: Color(0xFF6366F1),
+    accentSoft: Color(0x296366F1),
+    success: Color(0xFF10B981),
+    danger: Color(0xFFF43F5E),
+    warning: Color(0xFFF59E0B),
+    teal: Color(0xFF06B6D4),
+    inputBg: Color(0xFF11131A),
+    composerBg: Color(0xFF141620),
+    userMsgBg: Color(0xFF1E2230),
+    systemBg: Color(0xFF141620),
   );
 
   /// Web light tokens (`html[data-theme="light"]`).
@@ -110,8 +114,8 @@ class UniPalette extends ThemeExtension<UniPalette> {
     teal: Color(0xFF1B7C83),
     inputBg: Color(0xFFFFFFFF),
     composerBg: Color(0xFFFFFFFF),
-    userMsgBg: Color(0xFFF0F0F0),
-    systemBg: Color(0xFFFAFAFA),
+    userMsgBg: Color(0xFFEBEBEB),
+    systemBg: Color(0xFFF0F0F0),
   );
 
   @override

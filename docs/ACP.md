@@ -17,10 +17,11 @@ UniChat (ACP Client)
 
 Agent processes (stdio JSON-RPC)
   ├── grok [--no-auto-update] agent stdio
-  └── <pinned> codex-acp  →  Codex CLI / App Server
+  ├── <pinned> codex-acp  →  Codex CLI / App Server
+  └── other configured ACP agents
 ```
 
-Multiple concurrent ACP sessions are allowed by the protocol; UniChat assigns **roles** (primary vs reviewer) and **different isolation policies**.
+Multiple concurrent ACP sessions are allowed by the protocol; UniChat assigns **seats** (proposer vs reviewer) and **different isolation policies** at launch. Agent profiles are not permanently tied to one seat.
 
 ---
 
@@ -30,9 +31,10 @@ Multiple concurrent ACP sessions are allowed by the protocol; UniChat assigns **
 2. **`initialize`** — negotiate `protocolVersion`, exchange capabilities  
 3. **`authenticate`** — **only if** required by advertised methods + current state  
 4. **`session/new`** — `cwd`, `mcpServers`, optional `additionalDirectories`  
-5. **`session/prompt`** — content blocks (text, resources, images per caps)  
-6. Stream **`session/update`** until prompt result `stopReason`  
-7. Optional: `session/cancel`, `session/close`, `session/load`, `session/resume`  
+5. **`session/set_config_option`** — apply selected model/reasoning only when `session/new` / load advertises matching config options
+6. **`session/prompt`** — content blocks (text, resources, images per caps)
+7. Stream **`session/update`** until prompt result `stopReason`
+8. Optional: `session/cancel`, `session/close`, `session/load`, `session/resume`
 
 ### Capability gating (mandatory)
 
@@ -42,6 +44,7 @@ Do **not** call optional methods unless advertised. Gate at least:
 - `sessionCapabilities.resume` / `session/resume`  
 - `sessionCapabilities.close` / `session/close`  
 - `sessionCapabilities.additionalDirectories`  
+- Session config options returned by new/load before `session/set_config_option`
 - Prompt content types  
 - MCP HTTP/SSE transports  
 - Session config options  
@@ -60,7 +63,8 @@ Unsupported version → **hard fail** with clear error.
 |--------|-----|
 | `initialize` | Version + caps |
 | `authenticate` | Conditional |
-| `session/new` | New conversation on isolation cwd |
+| `session/new` | New compatible seat/model/access binding on isolation cwd |
+| `session/set_config_option` | Apply an advertised model/reasoning/config selection before the first prompt |
 | `session/prompt` | User/orchestrator turns |
 | `session/cancel` | User cancel / timeout |
 | `session/load` | Replay history (rebuild agent projection) |
@@ -72,7 +76,7 @@ Unsupported version → **hard fail** with clear error.
 | Method | UniChat behavior |
 |--------|------------------|
 | `fs/read_text_file` | Allow if path canonicalized inside allowed roots for that role |
-| `fs/write_text_file` | Primary: isolation RW roots only. Reviewer: **always deny** |
+| `fs/write_text_file` | RW proposer: isolation roots only. RO proposer/reviewer: **always deny** |
 | `terminal/*` | Policy + sandbox; prefer isolation cwd |
 | `session/request_permission` | UI or policy engine |
 
@@ -93,6 +97,18 @@ Unsupported version → **hard fail** with clear error.
 | `plan`, usage, etc. | Attach to turn |
 
 **Never** store “last chunk only” under `messageId`.
+
+### Sticky binding identity
+
+UniChat keys a reusable ACP binding by conversation, internal seat, agent launch/model fingerprint, filesystem access, and isolation cwd. This deliberately creates separate sessions for:
+
+- proposer vs reviewer, even when the same agent/model fills both;
+- one model/reasoning variant vs another;
+- read-only proposer chat vs read-write proposer editing.
+
+Compatible variants may coexist so switching back does not throw away cache/session context. Apply, reset, folder/baseline/cwd change, or a missing isolation ends the epoch. After a server restart, UniChat attempts capability-gated `session/load` and atomically replaces only the agent transcript projection after a complete replay.
+
+Grok/Codex selections are also encoded in their pinned launch arguments. For other ACP agents, UniChat maps the semantic model/reasoning choice to the actual advertised config id and uses `session/set_config_option`; an explicit selection fails clearly if that option is no longer advertised rather than silently running the agent's default model.
 
 ---
 

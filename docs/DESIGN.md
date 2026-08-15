@@ -12,8 +12,9 @@ Supersedes informal chat proposals. Conflicts with this doc are bugs unless `DEC
 UniChat is a **global chat application** for software work where:
 
 - Users talk in a persistent conversation UI  
-- **Grok Build** implements/edits  
-- **Codex** (and later other ACP agents) **reviews concrete artifacts**  
+- Each conversation selects enabled ACP **proposer** and **reviewer** models
+- Grok Build and Codex are built-in defaults, not hard-coded seats
+- For file changes, the reviewer **reviews concrete artifacts**
 - Users import one or more folders  
 - Final output is **text + a journaled apply** of accepted file changes  
 
@@ -22,9 +23,11 @@ UniChat is a **global chat application** for software work where:
 | Component | Role |
 |-----------|------|
 | UniChat | ACP **client**, orchestrator, isolation, gates, apply, history, UI |
-| Grok Build | ACP **agent** (primary editor) |
-| Codex via codex-acp | ACP **agent** (read-only reviewer) |
-| Future agents | Registry entries with command/args/role |
+| Selected proposer | Any enabled ACP agent/model; read-only for chat/plan, isolation RW for edits |
+| Selected reviewer | Any enabled ACP agent/model; always read-only for its review seat |
+| Grok Build | Built-in ACP profile; default proposer |
+| Codex via codex-acp | Built-in ACP profile; default reviewer |
+| Other agents | Registry profiles with command/args and discovered model options |
 
 ### 1.3 What ACP is (and is not)
 
@@ -40,9 +43,9 @@ UniChat is a **global chat application** for software work where:
 ```
 capture exact baseline
   → isolate
-  → edit (Grok)
+  → edit (selected proposer)
   → test (same isolation + OS sandbox)
-  → review concrete state (Codex, OS/FS read-only)
+  → review concrete state (selected reviewer, OS/FS read-only)
   → revise… (bounded rounds)
   → verify unchanged review surface (REQUIRED)
   → journaled, locked, recoverable apply
@@ -50,7 +53,7 @@ capture exact baseline
   → quarantine on ambiguity
 ```
 
-**Invariant:** Codex never blesses a plan alone. Final verification is never optional.
+**Invariant:** A file-changing run is never approved from a plan or prose alone. Its selected reviewer checks the concrete tree, and final verification is never optional. A read-only answer or plan may finish first and offer a user-triggered second opinion.
 
 ---
 
@@ -375,6 +378,18 @@ If stable ids absent: still full rebuild from that successful load (never blind 
 
 No history replay; keep projection; continue live reduction.
 
+### 11.5.1 Sticky seat identity
+
+Conversation continuity and token-cache reuse require stable, role-specific ACP sessions. A binding is identified by:
+
+`conversation + seat + agent launch/model fingerprint + workspace access + isolation cwd`
+
+- The proposer and reviewer never share one ACP session, even when they use the same agent/model.
+- A read-only proposer session never becomes a read-write session; changing access selects a separate binding.
+- Switching models selects a separate binding. If the user switches back during the same epoch, the prior compatible binding may be reused.
+- A stable conversation isolation epoch keeps `cwd` unchanged across turns. Apply, `/reset`, folder/baseline change, missing isolation, or process/session failure creates a hard boundary.
+- On server restart, use capability-gated `session/load`; apply the atomic replay rules above. Persist configuration fingerprints, not launcher secrets.
+
 ### 11.6 UI implication
 
 Chat list should prefer **UniChat timeline** summaries per round (status, hashes, findings), not N stream chunks as permanent rows that desync from agent replay.
@@ -383,7 +398,7 @@ Chat list should prefer **UniChat timeline** summaries per round (status, hashes
 
 The default product surface is a conversation, not an orchestration dashboard.
 
-- **Auto** is the quiet default. Ask / Change / Plan are compact overrides in the composer, not permanent workflow chrome.
+- **Ask** is the quiet default. Plan is the other composer mode. Execute is reached from tickets, not as a third everyday mode.
 - The main transcript shows user messages and useful final answers. Editor, reviewer, test, gate, retry, and apply events reduce into one **run summary card** with optional details.
 - Controls are contextual: Stop appears only while running; Retry only after a retryable failure; Continue only at the review ceiling; Review / Apply only when a non-empty patch exists.
 - Plan is represented as a task card / plan surface with an explicit implementation action. Raw plan JSON and ticket state transitions do not pollute the conversation.
@@ -404,6 +419,16 @@ The default product surface is a conversation, not an orchestration dashboard.
 - Recipe progress reduces into the durable run summary with optional process details; it does not become a wall of permanent chat bubbles.
 
 Initial templates: Careful change; Plan and critique; Implement ticket carefully; Dual review; Plan, approve, then build. Recipes remain linear in v1—no graphs, branching, or shared-isolation parallel writers.
+
+### 11.9 Proposer/reviewer chat contract
+
+- The composer exposes one **initial model**. Reviewer and executor are chosen when the user starts Get reviewed or Execute.
+- Selections persist on the conversation and are copied into each run's task context so retry/resume uses the exact same seats.
+- Ask, Plan, and Tickets complete after the proposer response. The completed run exposes **Get reviewed** whenever the answer text is still available; UniChat does not spend reviewer tokens before the user chooses it.
+- An on-demand review runs in the conversation's sticky read-only reviewer session, appears as a reviewer chat reply, and records reviewer identity/count/summary on the run checkpoint.
+- Changing the reviewer after the proposer finishes is allowed; the chosen reviewer is persisted when review starts.
+- File-changing runs are different: they automatically enter concrete-state review and deterministic gates. The post-response button never replaces or weakens that review.
+- The API may omit a reviewer for read-only chat, but first-party clients select one when an enabled agent exists. **Ship carefully** refuses to start without one.
 
 ---
 
@@ -445,11 +470,13 @@ Parallel: only with **separate isolations**.
 User can:
 
 1. Import folder with baseline mode  
-2. Run Grok → test → Codex reviews concrete diff → revise until gates → final verify  
-3. Approve self-contained patch bundle  
-4. Journaled apply with conflict/quarantine behavior  
-5. Timeline/history survives restart without transcript corruption  
-6. (Later) add ACP agents via registry without core rewrite  
+2. Choose proposer/reviewer models and keep their conversation sessions warm
+3. Ask or plan, then explicitly request a reviewer second opinion
+4. Run proposer → test → reviewer checks concrete diff → revise until gates → final verify
+5. Approve self-contained patch bundle
+6. Journaled apply with conflict/quarantine behavior
+7. Timeline/history survives restart without transcript corruption
+8. Add ACP agents via registry without core rewrite
 
 ---
 

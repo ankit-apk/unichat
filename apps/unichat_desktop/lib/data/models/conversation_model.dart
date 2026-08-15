@@ -1,4 +1,5 @@
 import '../../domain/entities/conversation.dart';
+import '../../domain/entities/agent_profile.dart';
 import '../../domain/entities/plan.dart';
 import 'plan_model.dart';
 
@@ -14,6 +15,8 @@ class ConversationModel {
     this.mode,
     this.plan,
     this.latestRun,
+    this.proposer,
+    this.reviewer,
   });
 
   final String id;
@@ -25,6 +28,8 @@ class ConversationModel {
   final String? mode;
   final Map<String, dynamic>? plan;
   final Map<String, dynamic>? latestRun;
+  final Map<String, dynamic>? proposer;
+  final Map<String, dynamic>? reviewer;
 
   /// Latest run summary from list endpoint (not on domain entity yet).
   Map<String, dynamic>? get latestRunSummary => latestRun;
@@ -53,6 +58,16 @@ class ConversationModel {
     Map<String, dynamic>? latestRun;
     final lr = json['latestRun'];
     if (lr is Map) latestRun = Map<String, dynamic>.from(lr);
+    Map<String, dynamic>? proposer;
+    final proposerRaw = json['proposer'];
+    if (proposerRaw is Map) {
+      proposer = Map<String, dynamic>.from(proposerRaw);
+    }
+    Map<String, dynamic>? reviewer;
+    final reviewerRaw = json['reviewer'];
+    if (reviewerRaw is Map) {
+      reviewer = Map<String, dynamic>.from(reviewerRaw);
+    }
 
     return ConversationModel(
       id: json['id']?.toString() ?? '',
@@ -64,12 +79,15 @@ class ConversationModel {
       mode: json['mode']?.toString(),
       plan: plan,
       latestRun: latestRun,
+      proposer: proposer,
+      reviewer: reviewer,
     );
   }
 
   ConversationEntity toEntity() {
-    final folder =
-        roots.isNotEmpty ? roots.first['path']?.toString() ?? '' : '';
+    final folder = roots.isNotEmpty
+        ? roots.first['path']?.toString() ?? ''
+        : '';
     final now = DateTime.fromMillisecondsSinceEpoch(0);
     return ConversationEntity(
       id: id,
@@ -79,6 +97,12 @@ class ConversationModel {
       createdAt: DateTime.tryParse(createdAt) ?? now,
       updatedAt: DateTime.tryParse(updatedAt) ?? now,
       plan: plan == null ? null : _parsePlan(plan!),
+      proposer: proposer == null
+          ? null
+          : AgentSelectionEntity.fromJson(proposer!),
+      reviewer: reviewer == null
+          ? null
+          : AgentSelectionEntity.fromJson(reviewer!),
     );
   }
 

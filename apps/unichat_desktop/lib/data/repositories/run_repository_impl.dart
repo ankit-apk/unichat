@@ -1,5 +1,6 @@
 import '../../core/utils/result.dart';
 import '../../domain/entities/conversation.dart';
+import '../../domain/entities/agent_profile.dart';
 import '../../domain/entities/diff.dart';
 import '../../domain/entities/run.dart';
 import '../../domain/entities/timeline_event.dart';
@@ -56,7 +57,10 @@ class RunRepositoryImpl implements RunRepository {
       if (params.autoApply != null) 'autoApply': params.autoApply,
       if (params.autoApprovePermissions != null)
         'autoApprovePermissions': params.autoApprovePermissions,
+      if (params.clarifyFirst != null) 'clarifyFirst': params.clarifyFirst,
       if (params.forceNewSessions) 'forceNewSessions': true,
+      if (params.proposer != null) 'proposer': params.proposer!.toJson(),
+      if (params.reviewer != null) 'reviewer': params.reviewer!.toJson(),
     };
 
     var conversationId = params.conversationId ?? '';
@@ -71,6 +75,42 @@ class RunRepositoryImpl implements RunRepository {
         if (projected != null) {
           yield projected;
         }
+      }
+    } catch (e) {
+      throw mapAnyError(e);
+    }
+  }
+
+  @override
+  Stream<TimelineEventEntity> reviewRun(
+    String runId, {
+    AgentSelectionEntity? reviewer,
+  }) async* {
+    try {
+      await for (final line in _remote.reviewRunStream(
+        runId,
+        reviewer: reviewer?.toJson(),
+      )) {
+        final projected = _projectNdjsonLine(line, '');
+        if (projected != null) yield projected;
+      }
+    } catch (e) {
+      throw mapAnyError(e);
+    }
+  }
+
+  @override
+  Stream<TimelineEventEntity> createTickets(
+    String runId, {
+    AgentSelectionEntity? proposer,
+  }) async* {
+    try {
+      await for (final line in _remote.createTicketsStream(
+        runId,
+        proposer: proposer?.toJson(),
+      )) {
+        final projected = _projectNdjsonLine(line, '');
+        if (projected != null) yield projected;
       }
     } catch (e) {
       throw mapAnyError(e);
@@ -109,8 +149,7 @@ class RunRepositoryImpl implements RunRepository {
     final now = DateTime.now();
     final run = line['run'];
     final runMap = run is Map ? Map<String, dynamic>.from(run) : null;
-    final runId =
-        line['runId']?.toString() ?? runMap?['id']?.toString();
+    final runId = line['runId']?.toString() ?? runMap?['id']?.toString();
 
     String kind;
     String summary;
@@ -124,25 +163,24 @@ class RunRepositoryImpl implements RunRepository {
         summary = line['retry'] == true
             ? 'Retrying run…'
             : (line['moreCycles'] == true
-                ? 'Continuing with more revision cycles…'
-                : 'Run started');
+                  ? 'Continuing with more revision cycles…'
+                  : 'Run started');
       case 'done':
         kind = 'run_done';
         final state = runMap?['state']?.toString();
-        summary =
-            state == null ? 'Run finished' : 'Run finished ($state)';
+        summary = state == null ? 'Run finished' : 'Run finished ($state)';
       case 'error':
         kind = 'error';
         summary = line['error']?.toString() ?? 'Run error';
         chatVisible = true;
       case 'permission':
         kind = 'permission';
-        summary = line['message']?.toString() ??
-            'Agent permission requested';
+        summary = line['message']?.toString() ?? 'Agent permission requested';
         chatVisible = true;
       case 'slash':
         kind = 'slash';
-        summary = line['message']?.toString() ??
+        summary =
+            line['message']?.toString() ??
             'Slash command: ${line['command'] ?? ''}';
         chatVisible = true;
       default:
@@ -172,11 +210,7 @@ class RunRepositoryImpl implements RunRepository {
     bool force = false,
   }) async {
     try {
-      final json = await _remote.applyRun(
-        runId,
-        paths: paths,
-        force: force,
-      );
+      final json = await _remote.applyRun(runId, paths: paths, force: force);
       return Success(RunModel.fromJson(json).toEntity());
     } catch (e) {
       return Err(mapAnyError(e));

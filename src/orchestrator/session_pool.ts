@@ -3,6 +3,7 @@
  * Reuses live clients; resets on /reset or conversation epoch change.
  */
 import type { AgentConfig } from "../types.js";
+import { createHash } from "node:crypto";
 import { AcpClient } from "../acp/client.js";
 import type { UniChatStore } from "../store/db.js";
 import { permissionBroker } from "../permissions/queue.js";
@@ -15,6 +16,8 @@ export interface LiveSession {
   conversationId: string;
   role: SessionRole;
   agentId: string;
+  configKey: string;
+  access: "read-only" | "read-write";
   cwd: string;
   client: AcpClient;
   sessionId: string;
@@ -27,9 +30,30 @@ export interface LiveSession {
 function makeKey(
   conversationId: string,
   role: SessionRole,
-  agentId: string,
+  configKey: string,
+  access: "read-only" | "read-write",
 ): string {
-  return `${conversationId}::${role}::${agentId}`;
+  return `${conversationId}::${role}::${access}::${configKey}`;
+}
+
+/** Hash launch identity without persisting command env values or secrets. */
+export function agentConfigKey(agent: AgentConfig): string {
+  const env = Object.fromEntries(
+    Object.entries(agent.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const payload = JSON.stringify({
+    id: agent.id,
+    command: agent.command,
+    args: agent.args,
+    env,
+    sessionConfig: Object.fromEntries(
+      Object.entries(agent.sessionConfig ?? {}).sort(([a], [b]) =>
+        a.localeCompare(b),
+      ),
+    ),
+    requiredSessionConfig: [...(agent.requiredSessionConfig ?? [])].sort(),
+  });
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 /**
@@ -59,19 +83,25 @@ export class SessionPool {
     forceNew?: boolean;
     dataRoot?: string;
     /**
-     * OS sandbox profile. Ask/Plan should pass "editor" so agents can write
-     * caches while ACP roots stay read-only. True Change reviewers use "reviewer".
+     * OS sandbox profile. Read-only proposer and reviewer seats use the
+     * reviewer profile; mutating proposer seats use editor.
      */
     sandboxMode?: "editor" | "reviewer" | "tests";
     /** Prefer replaying a prior ACP session id via session/load */
     preferSessionId?: string;
+    /** Filesystem posture is part of session identity; never reuse across it. */
+    workspaceAccess?: "read-only" | "read-write";
   }): Promise<{
     client: AcpClient;
     sessionId: string;
     reused: boolean;
     replayed: boolean;
   }> {
-    const key = makeKey(opts.conversationId, opts.role, opts.agent.id);
+    const access =
+      opts.workspaceAccess ??
+      (opts.role === "reviewer" ? "read-only" : "read-write");
+    const configKey = agentConfigKey(opts.agent);
+    const key = makeKey(opts.conversationId, opts.role, configKey, access);
     const existing = this.live.get(key);
 
     if (
@@ -82,10 +112,15 @@ export class SessionPool {
     ) {
       existing.lastUsedAt = new Date().toISOString();
       existing.runId = opts.runId;
+      if (opts.autoApprovePermissions) {
+        existing.client.setAutoApprovePermissions(true);
+      }
       this.store.upsertSessionBinding({
         conversationId: opts.conversationId,
         role: opts.role,
         agentId: opts.agent.id,
+        configKey,
+        access,
         acpSessionId: existing.sessionId,
         cwd: opts.cwd,
         status: "live",
@@ -109,7 +144,7 @@ export class SessionPool {
       roots: [
         {
           path: opts.cwd,
-          access: opts.role === "reviewer" ? "read-only" : "read-write",
+          access,
         },
       ],
       isolationPath: opts.cwd,
@@ -150,42 +185,48 @@ export class SessionPool {
       },
     });
 
-    await client.initialize();
-    await client.authenticateIfNeeded();
-
     let sessionId: string;
     let replayed = false;
+    try {
+      await client.initialize();
+      await client.authenticateIfNeeded();
 
-    // Try session/load from binding or explicit preferSessionId
-    const binding = this.store
-      .listSessionBindings(opts.conversationId)
-      .find(
-        (b) =>
-          b.role === opts.role &&
-          b.agentId === opts.agent.id &&
-          b.status === "live" &&
-          b.cwd === opts.cwd,
-      );
-    const loadId = opts.preferSessionId || binding?.acpSessionId;
-
-    if (loadId && !opts.forceNew) {
-      try {
-        const updates = await client.loadSession(loadId);
-        sessionId = loadId;
-        replayed = true;
-        // Atomic transcript replacement from replay
-        const projection = reduceReplayToEntities(updates);
-        this.store.replaceAgentTranscript(
-          opts.agent.id,
-          sessionId,
-          projection,
+      // Try session/load from binding or explicit preferSessionId
+      const binding = this.store
+        .listSessionBindings(opts.conversationId)
+        .find(
+          (b) =>
+            b.role === opts.role &&
+            b.agentId === opts.agent.id &&
+            b.configKey === configKey &&
+            b.access === access &&
+            b.status === "live" &&
+            b.cwd === opts.cwd,
         );
-      } catch {
-        // Fall through to new session
+      const loadId = opts.preferSessionId || binding?.acpSessionId;
+
+      if (loadId && !opts.forceNew) {
+        try {
+          const updates = await client.loadSession(loadId);
+          sessionId = loadId;
+          replayed = true;
+          // Atomic transcript replacement from replay
+          const projection = reduceReplayToEntities(updates);
+          this.store.replaceAgentTranscript(
+            opts.agent.id,
+            sessionId,
+            projection,
+          );
+        } catch {
+          // Fall through to a fresh session with the same exact config/access.
+          sessionId = await client.newSession();
+        }
+      } else {
         sessionId = await client.newSession();
       }
-    } else {
-      sessionId = await client.newSession();
+    } catch (error) {
+      await client.close().catch(() => {});
+      throw error;
     }
 
     const now = new Date().toISOString();
@@ -194,6 +235,8 @@ export class SessionPool {
       conversationId: opts.conversationId,
       role: opts.role,
       agentId: opts.agent.id,
+      configKey,
+      access,
       cwd: opts.cwd,
       client,
       sessionId,
@@ -214,6 +257,8 @@ export class SessionPool {
       conversationId: opts.conversationId,
       role: opts.role,
       agentId: opts.agent.id,
+      configKey,
+      access,
       acpSessionId: sessionId,
       cwd: opts.cwd,
       status: "live",
@@ -259,6 +304,8 @@ export class SessionPool {
       conversationId: sess.conversationId,
       role: sess.role,
       agentId: sess.agentId,
+      configKey: sess.configKey,
+      access: sess.access,
       acpSessionId: sess.sessionId,
       cwd: sess.cwd,
       status: "closed",

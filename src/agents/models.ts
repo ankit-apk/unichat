@@ -3,6 +3,8 @@
  * Parses CLI listings (grok models, codex debug models) and ACP session options.
  */
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import path from "node:path";
 import type { AgentProfile, SessionOptionValue } from "../types.js";
 
 export interface ModelChoice {
@@ -49,7 +51,15 @@ function runCapture(
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
-      env: process.env,
+      env: {
+        ...process.env,
+        PATH: [
+          path.join(homedir(), ".grok", "bin"),
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          process.env.PATH ?? "",
+        ].join(path.delimiter),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -85,17 +95,21 @@ export function parseGrokModelsOutput(text: string): {
   for (const line of text.split("\n")) {
     const def = line.match(/Default model:\s*(\S+)/i);
     if (def) defaultModel = def[1];
-    const m = line.match(/^\s*\*\s+([^\s(]+)(?:\s*\(default\))?/);
+    // Current CLI: "* grok-4.6 (default)" and "- grok-4.5". Older builds used "* " for every row.
+    const m = line.match(/^\s*[*\-•]\s+([^\s(]+)/);
     if (m) {
       const id = m[1]!;
-      const isDefault = /\(default\)/i.test(line);
+      const isDefault = /\(default\)/i.test(line) || id === defaultModel;
       models.push({
         id,
         name: id,
-        default: isDefault || id === defaultModel,
+        default: isDefault,
       });
-      if (isDefault) defaultModel = id;
+      if (/\(default\)/i.test(line)) defaultModel = id;
     }
+  }
+  if (defaultModel && !models.some((m) => m.id === defaultModel)) {
+    models.unshift({ id: defaultModel, name: defaultModel, default: true });
   }
   // de-dupe
   const seen = new Set<string>();

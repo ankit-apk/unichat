@@ -29,12 +29,11 @@ function builtinProfiles(): AgentProfile[] {
     name: a.name,
     source: "builtin" as const,
     enabled: true,
-    rolesAllowed:
-      a.role === "reviewer"
-        ? (["reviewer"] as Array<"primary" | "reviewer">)
-        : a.role === "primary"
-          ? (["primary"] as Array<"primary" | "reviewer">)
-          : (["primary", "reviewer"] as Array<"primary" | "reviewer">),
+    // Security comes from the seat assigned at launch, not from a permanent
+    // profile label. Any installed ACP model may therefore propose or review.
+    rolesAllowed: ["primary", "reviewer"] as Array<
+      "primary" | "reviewer"
+    >,
     command: a.command,
     args: [...a.args],
     env: a.env ? { ...a.env } : undefined,
@@ -44,15 +43,6 @@ function builtinProfiles(): AgentProfile[] {
 
 export function defaultSettings(): AppSettings {
   const agents = builtinProfiles();
-  // Grok may fill either slot if user prefers; defaults match product.
-  const grok = agents.find((a) => a.id === "grok");
-  if (grok && !grok.rolesAllowed.includes("reviewer")) {
-    grok.rolesAllowed = ["primary", "reviewer"];
-  }
-  const codex = agents.find((a) => a.id === "codex");
-  if (codex && !codex.rolesAllowed.includes("primary")) {
-    // keep reviewer-focused; still allow listing as primary if user insists later
-  }
   const personas = defaultExamplePersonas(agents);
   const workflows = defaultExampleWorkflows(personas);
   return {
@@ -64,12 +54,12 @@ export function defaultSettings(): AppSettings {
       defaultTestCommand: "",
       defaultBaselineMode: "include_local",
       defaultFolder: "",
-      defaultMode: "auto",
+      defaultMode: "ask",
       skipReviewDefault: false,
       autoApprovePermissions: false,
       notificationSounds: true,
       clarifyFirst: false,
-      reviewPlanWithSecondAgent: true,
+      reviewPlanWithSecondAgent: false,
       reviewAskWithSecondAgent: false,
       useSecondHarness: true,
       defaultWorkflowId: null,
@@ -201,13 +191,24 @@ export function profileToAgentConfig(
   role: "primary" | "reviewer",
 ): AgentConfig {
   const launched = applyConfigDefaultsToLaunch(profile);
+  let env = launched.env ? { ...launched.env } : undefined;
+  // The builtin Codex reviewer profile defaults to read-only. Remove that
+  // launch hint when the same profile fills the proposer seat; the isolation
+  // and ACP roots still enforce the actual seat posture.
+  if (role === "primary" && env?.INITIAL_AGENT_MODE === "read-only") {
+    delete env.INITIAL_AGENT_MODE;
+  }
+  if (role === "reviewer") {
+    (env ??= {}).INITIAL_AGENT_MODE = "read-only";
+  }
   return {
     id: profile.id,
     name: profile.name,
     command: launched.command,
     args: launched.args,
     role,
-    env: launched.env,
+    env,
+    sessionConfig: { ...(profile.configDefaults ?? {}) },
   };
 }
 

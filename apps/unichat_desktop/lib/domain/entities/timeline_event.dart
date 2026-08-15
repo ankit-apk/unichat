@@ -1,13 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 /// Actor that produced a timeline row.
-enum TimelineActor {
-  user,
-  grok,
-  codex,
-  system,
-  orchestrator,
-}
+enum TimelineActor { user, grok, codex, agent, system, orchestrator }
 
 extension TimelineActorX on TimelineActor {
   String get apiValue => name;
@@ -30,6 +24,7 @@ const chatTranscriptKinds = {
   'apply_conflict',
   'quarantined',
   'session_reset',
+  'review_reply',
   'cancelled',
   'canceled',
   'synthesis',
@@ -131,14 +126,14 @@ class TimelineEventEntity extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        conversationId,
-        runId,
-        kind,
-        actor,
-        summary,
-        payload,
-        createdAt,
-        chatVisible,
-      ];
+    id,
+    conversationId,
+    runId,
+    kind,
+    actor,
+    summary,
+    payload,
+    createdAt,
+    chatVisible,
+  ];
 }

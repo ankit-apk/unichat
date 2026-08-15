@@ -24,7 +24,7 @@ class SafetyBadge extends StatelessWidget {
 
     return Text(
       state.label,
-      textAlign: TextAlign.center,
+      textAlign: TextAlign.left,
       style: GoogleFonts.outfit(
         fontSize: 12,
         fontWeight: FontWeight.w600,

@@ -24,7 +24,7 @@ Open-source wedge: **auditable control plane** (hashes, gates, evidence, recover
 
 1. **Trusted gated apply** — change only in isolation; review files + hashes; apply recoverably.  
 2. **Plan → tickets → implement** — structured board, not chat soup.  
-3. **Reusable ACP crew** — Grok / Codex / others under one safety contract.
+3. **Reusable ACP crew** — conversation-selected proposer/reviewer models with sticky sessions under one safety contract.
 
 ---
 
@@ -52,7 +52,7 @@ Open-source wedge: **auditable control plane** (hashes, gates, evidence, recover
 
 | Tier | Reality |
 |------|---------|
-| Useful now | Careful solo stock **Change / Ask** with isolation + apply discipline |
+| Useful now | Configurable proposer/reviewer chat, opt-in prose review, and careful stock Ask/Ship flows with isolation + apply discipline |
 | Emerging | Plan + tickets + workflow linear steps with structured handoff |
 | Not yet | Unattended multi-agent factory |
 | Workflow v1 | Linear steps + handoff — **not** a full workflow platform |

@@ -8,6 +8,7 @@ abstract final class ApiConstants {
   static const runsPath = '/api/runs';
   static const gitStatusPath = '/api/git/status';
   static const agentContextPath = '/api/agent-context';
+  static const roundTablesPath = '/api/round-tables';
   static const connectTimeout = Duration(seconds: 15);
   static const receiveTimeout = Duration(minutes: 30);
 }

@@ -21,6 +21,15 @@ describe("parsePlanFromText", () => {
     expect(plan.tickets).toHaveLength(2);
     expect(plan.tickets[0]!.id).toBe("t1");
   });
+
+  it("does not invent tickets from prose when asked not to", () => {
+    const plan = parsePlanFromText(
+      `## Goals\n- Ship feature\n\n## Approach\nChange the API layer.`,
+      { inventTickets: false },
+    );
+    expect(plan.tickets).toEqual([]);
+    expect(plan.goals.length).toBeGreaterThan(0);
+  });
 });
 
 describe("ticket helpers", () => {

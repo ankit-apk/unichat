@@ -7,6 +7,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import type {
   BaselineMode,
+  AgentSelection,
   Conversation,
   ConversationEpoch,
   ConversationMode,
@@ -107,6 +108,22 @@ export class UniChatStore {
         PRIMARY KEY (conversation_id, role, agent_id)
       );
 
+      -- v2 keeps independent sticky sessions for each seat/model/access
+      -- combination. The legacy table remains only as an upgrade source.
+      CREATE TABLE IF NOT EXISTS session_bindings_v2 (
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        config_key TEXT NOT NULL,
+        access TEXT NOT NULL,
+        acp_session_id TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        status TEXT NOT NULL,
+        meta_json TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, role, agent_id, config_key, access)
+      );
+
       CREATE TABLE IF NOT EXISTS conversation_epochs (
         conversation_id TEXT PRIMARY KEY,
         destination_root TEXT NOT NULL,
@@ -124,6 +141,8 @@ export class UniChatStore {
       `ALTER TABLE runs ADD COLUMN outcome TEXT`,
       `ALTER TABLE conversations ADD COLUMN mode TEXT`,
       `ALTER TABLE conversations ADD COLUMN plan_json TEXT`,
+      `ALTER TABLE conversations ADD COLUMN proposer_json TEXT`,
+      `ALTER TABLE conversations ADD COLUMN reviewer_json TEXT`,
       `ALTER TABLE conversation_epochs ADD COLUMN baseline_inventory_path TEXT`,
       `ALTER TABLE conversation_epochs ADD COLUMN blob_root TEXT`,
     ]) {
@@ -133,6 +152,19 @@ export class UniChatStore {
         /* already exists */
       }
     }
+    // One-time, lossless session metadata upgrade. Exact model identity was
+    // unavailable in v1, so old rows get a legacy key and are not reused by a
+    // differently configured launcher.
+    this.db.exec(`
+      INSERT OR IGNORE INTO session_bindings_v2 (
+        conversation_id, role, agent_id, config_key, access,
+        acp_session_id, cwd, status, meta_json, updated_at
+      )
+      SELECT conversation_id, role, agent_id, 'legacy:' || agent_id,
+        CASE WHEN role='reviewer' THEN 'read-only' ELSE 'read-write' END,
+        acp_session_id, cwd, status, meta_json, updated_at
+      FROM session_bindings
+    `);
   }
 
   createConversation(input: {
@@ -141,12 +173,16 @@ export class UniChatStore {
     roots: WorkspaceRoot[];
     baselineMode: BaselineMode;
     mode?: ConversationMode;
+    proposer?: AgentSelection;
+    reviewer?: AgentSelection | null;
   }): Conversation {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO conversations (id, title, created_at, updated_at, roots_json, baseline_mode, mode, plan_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (
+          id, title, created_at, updated_at, roots_json, baseline_mode,
+          mode, plan_json, proposer_json, reviewer_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -157,6 +193,8 @@ export class UniChatStore {
         input.baselineMode,
         input.mode ?? null,
         null,
+        input.proposer ? JSON.stringify(input.proposer) : null,
+        input.reviewer === undefined ? null : JSON.stringify(input.reviewer),
       );
     return {
       id: input.id,
@@ -166,6 +204,8 @@ export class UniChatStore {
       roots: input.roots,
       baselineMode: input.baselineMode,
       mode: input.mode,
+      proposer: input.proposer,
+      reviewer: input.reviewer,
     };
   }
 
@@ -175,6 +215,8 @@ export class UniChatStore {
       mode?: ConversationMode;
       plan?: ConversationPlan | null;
       title?: string;
+      proposer?: AgentSelection;
+      reviewer?: AgentSelection | null;
     },
   ): void {
     const cur = this.getConversation(id);
@@ -190,14 +232,22 @@ export class UniChatStore {
       patch.title !== undefined && patch.title.trim()
         ? patch.title.trim().slice(0, 120)
         : cur.title;
+    const proposer =
+      patch.proposer !== undefined ? patch.proposer : cur.proposer;
+    const reviewer =
+      patch.reviewer !== undefined ? patch.reviewer : cur.reviewer;
     this.db
       .prepare(
-        `UPDATE conversations SET title=?, mode=?, plan_json=?, updated_at=? WHERE id=?`,
+        `UPDATE conversations SET
+          title=?, mode=?, plan_json=?, proposer_json=?, reviewer_json=?, updated_at=?
+         WHERE id=?`,
       )
       .run(
         title,
         mode,
         plan ? JSON.stringify(plan) : null,
+        proposer ? JSON.stringify(proposer) : null,
+        reviewer === undefined ? null : JSON.stringify(reviewer),
         new Date().toISOString(),
         id,
       );
@@ -446,6 +496,8 @@ export class UniChatStore {
     conversationId: string;
     role: "editor" | "reviewer";
     agentId: string;
+    configKey: string;
+    access: "read-only" | "read-write";
     acpSessionId: string;
     cwd: string;
     status: "live" | "closed" | "resumable";
@@ -454,10 +506,11 @@ export class UniChatStore {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO session_bindings (
-          conversation_id, role, agent_id, acp_session_id, cwd, status, meta_json, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?)
-        ON CONFLICT(conversation_id, role, agent_id) DO UPDATE SET
+        `INSERT INTO session_bindings_v2 (
+          conversation_id, role, agent_id, config_key, access,
+          acp_session_id, cwd, status, meta_json, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(conversation_id, role, agent_id, config_key, access) DO UPDATE SET
           acp_session_id=excluded.acp_session_id,
           cwd=excluded.cwd,
           status=excluded.status,
@@ -468,6 +521,8 @@ export class UniChatStore {
         b.conversationId,
         b.role,
         b.agentId,
+        b.configKey,
+        b.access,
         b.acpSessionId,
         b.cwd,
         b.status,
@@ -479,13 +534,15 @@ export class UniChatStore {
   listSessionBindings(conversationId: string): SessionBinding[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM session_bindings WHERE conversation_id=? ORDER BY updated_at DESC`,
+        `SELECT * FROM session_bindings_v2 WHERE conversation_id=? ORDER BY updated_at DESC`,
       )
       .all(conversationId) as Array<Record<string, unknown>>;
     return rows.map((r) => ({
       conversationId: r.conversation_id as string,
       role: r.role as "editor" | "reviewer",
       agentId: r.agent_id as string,
+      configKey: r.config_key as string,
+      access: r.access as "read-only" | "read-write",
       acpSessionId: r.acp_session_id as string,
       cwd: r.cwd as string,
       status: r.status as SessionBinding["status"],
@@ -504,7 +561,7 @@ export class UniChatStore {
       for (const role of roles) {
         this.db
           .prepare(
-            `UPDATE session_bindings SET status='closed', updated_at=?
+            `UPDATE session_bindings_v2 SET status='closed', updated_at=?
              WHERE conversation_id=? AND role=?`,
           )
           .run(new Date().toISOString(), conversationId, role);
@@ -513,7 +570,7 @@ export class UniChatStore {
     }
     this.db
       .prepare(
-        `UPDATE session_bindings SET status='closed', updated_at=? WHERE conversation_id=?`,
+        `UPDATE session_bindings_v2 SET status='closed', updated_at=? WHERE conversation_id=?`,
       )
       .run(new Date().toISOString(), conversationId);
   }
@@ -536,6 +593,15 @@ export class UniChatStore {
         (r.baseline_inventory_path as string) ?? undefined,
       blobRoot: (r.blob_root as string) ?? undefined,
     };
+  }
+
+  listConversationEpochs(): ConversationEpoch[] {
+    const rows = this.db
+      .prepare(`SELECT conversation_id FROM conversation_epochs`)
+      .all() as Array<{ conversation_id: string }>;
+    return rows
+      .map((row) => this.getConversationEpoch(row.conversation_id))
+      .filter((epoch): epoch is ConversationEpoch => Boolean(epoch));
   }
 
   setConversationEpoch(epoch: ConversationEpoch): void {
@@ -597,11 +663,29 @@ export class UniChatStore {
 
 function rowToConversation(r: Record<string, unknown>): Conversation {
   let plan: ConversationPlan | undefined;
+  let proposer: AgentSelection | undefined;
+  let reviewer: AgentSelection | null | undefined;
   if (r.plan_json) {
     try {
       plan = JSON.parse(r.plan_json as string) as ConversationPlan;
     } catch {
       plan = undefined;
+    }
+  }
+  if (r.proposer_json) {
+    try {
+      proposer = JSON.parse(r.proposer_json as string) as AgentSelection;
+    } catch {
+      proposer = undefined;
+    }
+  }
+  if (r.reviewer_json) {
+    try {
+      reviewer = JSON.parse(r.reviewer_json as string) as
+        | AgentSelection
+        | null;
+    } catch {
+      reviewer = undefined;
     }
   }
   return {
@@ -613,6 +697,8 @@ function rowToConversation(r: Record<string, unknown>): Conversation {
     baselineMode: r.baseline_mode as BaselineMode,
     mode: (r.mode as ConversationMode) || undefined,
     plan,
+    proposer,
+    reviewer,
   };
 }
 

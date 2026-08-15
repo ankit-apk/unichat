@@ -180,6 +180,20 @@ class RunEntity extends Equatable {
   }
 
   bool get hasChanges => changeCount > 0;
+  bool get canReviewResponse =>
+      state == RunState.completed &&
+      (checkpoint?['reviewAvailable'] == true ||
+          (checkpoint?['lastEditorText'] is String &&
+              (checkpoint?['lastEditorText'] as String).trim().isNotEmpty &&
+              (taskContext?['mode'] == 'ask' ||
+                  taskContext?['mode'] == 'plan' ||
+                  taskContext?['mode'] == 'tickets')));
+  bool get canCreateTickets =>
+      state == RunState.completed &&
+      taskContext?['mode'] == 'plan' &&
+      checkpoint?['lastEditorText'] is String &&
+      (checkpoint?['lastEditorText'] as String).trim().isNotEmpty;
+  bool get canExecuteTickets => checkpoint?['ticketsReady'] == true;
   bool get canApply =>
       state == RunState.awaitingApproval &&
       (outcome == RunOutcome.changesReady || hasChanges);
@@ -212,15 +226,15 @@ class RunEntity extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        conversationId,
-        state,
-        outcome,
-        prompt,
-        destinationRoot,
-        patchBundlePath,
-        error,
-        checkpoint,
-        taskContext,
-      ];
+    id,
+    conversationId,
+    state,
+    outcome,
+    prompt,
+    destinationRoot,
+    patchBundlePath,
+    error,
+    checkpoint,
+    taskContext,
+  ];
 }

@@ -14,33 +14,19 @@ import 'presentation/bloc/chat/chat_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/router/app_router.dart';
 
-// Process signals only on native (desktop) targets.
-import 'dart:io' show Platform, ProcessSignal, exit;
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await bootstrapWindowManager();
 
   final server = UnichatServerProcess();
-
-  // Graceful shutdown when the process is terminated (desktop).
-  if (!kIsWeb) {
-    for (final signal in [
-      if (!Platform.isWindows) ProcessSignal.sigint,
-      if (!Platform.isWindows) ProcessSignal.sigterm,
-    ]) {
-      signal.watch().listen((_) async {
-        await _disposeDesktopServices();
-        await server.stop();
-        exit(0);
-      });
-    }
-  }
+  await registerProcessShutdown(() async {
+    await _disposeDesktopServices();
+    await server.stop();
+  });
 
   await configureDependencies(serverProcess: server);
 
-  // Desktop OS integrations (notifications, tray, hotkeys).
   if (!kIsWeb) {
     await _bootstrapDesktopServices();
   }

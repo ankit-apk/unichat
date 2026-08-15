@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 import 'plan.dart';
+import 'agent_profile.dart';
 
 /// User-facing mode spine: Ask → Plan → Tickets → Execute (+ Workflow).
 /// Legacy aliases (`change`/`implement`/`full`/`fast`) normalize to [execute].
@@ -53,6 +54,8 @@ class ConversationEntity extends Equatable {
     required this.createdAt,
     required this.updatedAt,
     this.plan,
+    this.proposer,
+    this.reviewer,
   });
 
   final String id;
@@ -64,6 +67,8 @@ class ConversationEntity extends Equatable {
   final DateTime createdAt;
   final DateTime updatedAt;
   final ConversationPlanEntity? plan;
+  final AgentSelectionEntity? proposer;
+  final AgentSelectionEntity? reviewer;
 
   ConversationEntity copyWith({
     String? id,
@@ -74,6 +79,9 @@ class ConversationEntity extends Equatable {
     DateTime? updatedAt,
     ConversationPlanEntity? plan,
     bool clearPlan = false,
+    AgentSelectionEntity? proposer,
+    AgentSelectionEntity? reviewer,
+    bool clearReviewer = false,
   }) {
     return ConversationEntity(
       id: id ?? this.id,
@@ -83,10 +91,21 @@ class ConversationEntity extends Equatable {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       plan: clearPlan ? null : (plan ?? this.plan),
+      proposer: proposer ?? this.proposer,
+      reviewer: clearReviewer ? null : (reviewer ?? this.reviewer),
     );
   }
 
   @override
-  List<Object?> get props =>
-      [id, title, folder, mode, createdAt, updatedAt, plan];
+  List<Object?> get props => [
+    id,
+    title,
+    folder,
+    mode,
+    createdAt,
+    updatedAt,
+    plan,
+    proposer,
+    reviewer,
+  ];
 }

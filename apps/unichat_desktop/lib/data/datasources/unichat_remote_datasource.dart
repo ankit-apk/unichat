@@ -96,6 +96,50 @@ class UnichatRemoteDatasource {
     return asJsonMap(res.data, context: 'plan approve');
   }
 
+  // --- Round table (D036) --------------------------------------------------
+
+  Future<Map<String, dynamic>> getRoundTableSetupOptions() async {
+    final res = await _dio.get<dynamic>(
+      '${ApiConstants.roundTablesPath}/setup-options',
+    );
+    return asJsonMap(res.data, context: 'round-table setup-options');
+  }
+
+  Future<Map<String, dynamic>> createRoundTable(
+    Map<String, dynamic> body,
+  ) async {
+    final res = await _dio.post<dynamic>(
+      ApiConstants.roundTablesPath,
+      data: body,
+    );
+    return asJsonMap(res.data, context: 'create round-table');
+  }
+
+  Future<Map<String, dynamic>> getRoundTable(String id) async {
+    final res = await _dio.get<dynamic>('${ApiConstants.roundTablesPath}/$id');
+    return asJsonMap(res.data, context: 'round-table');
+  }
+
+  Stream<Map<String, dynamic>> startRoundTableStream(String id) {
+    return postNdjson(
+      _dio,
+      '${ApiConstants.roundTablesPath}/$id/start',
+      data: const <String, dynamic>{},
+    );
+  }
+
+  Future<Map<String, dynamic>> exportRoundTable(
+    String id, {
+    String? conversationId,
+    String? title,
+  }) async {
+    final res = await _dio.post<dynamic>(
+      '${ApiConstants.roundTablesPath}/$id/export',
+      data: {'conversationId': ?conversationId, 'title': ?title},
+    );
+    return asJsonMap(res.data, context: 'round-table export');
+  }
+
   // --- Runs ----------------------------------------------------------------
 
   Future<List<Map<String, dynamic>>> listRuns() async {
@@ -113,6 +157,28 @@ class UnichatRemoteDatasource {
     return postNdjson(_dio, ApiConstants.runsPath, data: body);
   }
 
+  Stream<Map<String, dynamic>> reviewRunStream(
+    String id, {
+    Map<String, dynamic>? reviewer,
+  }) {
+    return postNdjson(
+      _dio,
+      '${ApiConstants.runsPath}/$id/review',
+      data: {'reviewer': ?reviewer},
+    );
+  }
+
+  Stream<Map<String, dynamic>> createTicketsStream(
+    String id, {
+    Map<String, dynamic>? proposer,
+  }) {
+    return postNdjson(
+      _dio,
+      '${ApiConstants.runsPath}/$id/tickets',
+      data: {'proposer': ?proposer},
+    );
+  }
+
   Future<Map<String, dynamic>> applyRun(
     String id, {
     List<String>? paths,
@@ -120,10 +186,7 @@ class UnichatRemoteDatasource {
   }) async {
     final res = await _dio.post<dynamic>(
       '${ApiConstants.runsPath}/$id/apply',
-      data: {
-        if (paths != null) 'paths': paths,
-        if (force) 'force': true,
-      },
+      data: {'paths': ?paths, if (force) 'force': true},
     );
     return asJsonMap(res.data, context: 'apply run');
   }
@@ -131,9 +194,7 @@ class UnichatRemoteDatasource {
   Future<Map<String, dynamic>> listPermissions({String? conversationId}) async {
     final res = await _dio.get<dynamic>(
       '/api/permissions',
-      queryParameters: {
-        if (conversationId != null) 'conversationId': conversationId,
-      },
+      queryParameters: {'conversationId': ?conversationId},
     );
     return asJsonMap(res.data, context: 'permissions');
   }
@@ -164,11 +225,7 @@ class UnichatRemoteDatasource {
   }) async {
     final res = await _dio.post<dynamic>(
       '/api/git/create-branch',
-      data: {
-        'folder': folder,
-        'name': name,
-        'checkout': checkout,
-      },
+      data: {'folder': folder, 'name': name, 'checkout': checkout},
     );
     return asJsonMap(res.data, context: 'git create-branch');
   }
@@ -189,16 +246,11 @@ class UnichatRemoteDatasource {
     return asJsonMap(res.data, context: 'resume-apply');
   }
 
-  Stream<Map<String, dynamic>> retryRunStream(
-    String id, {
-    String? stage,
-  }) {
+  Stream<Map<String, dynamic>> retryRunStream(String id, {String? stage}) {
     return postNdjson(
       _dio,
       '${ApiConstants.runsPath}/$id/retry',
-      data: {
-        'stage': ?stage,
-      },
+      data: {'stage': ?stage},
     );
   }
 
@@ -209,9 +261,7 @@ class UnichatRemoteDatasource {
     return postNdjson(
       _dio,
       '${ApiConstants.runsPath}/$id/more-cycles',
-      data: {
-        'additionalRounds': ?additionalRounds,
-      },
+      data: {'additionalRounds': ?additionalRounds},
     );
   }
 

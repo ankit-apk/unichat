@@ -102,7 +102,13 @@ class _DiffPageState extends State<DiffPage> {
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/');
+            }
+          },
         ),
         actions: [
           BlocBuilder<DiffCubit, DiffUiState>(

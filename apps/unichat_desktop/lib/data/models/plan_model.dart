@@ -28,6 +28,9 @@ class PlanModel {
           runId: t['runId']?.toString(),
           dependsOn: asStringList(t['dependsOn']),
           yields: t['yields']?.toString(),
+          execution: t['execution'] is Map
+              ? Map<String, dynamic>.from(t['execution'] as Map)
+              : null,
         ),
       );
     }

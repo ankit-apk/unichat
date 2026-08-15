@@ -122,20 +122,20 @@ class SettingsState extends Equatable {
 
   @override
   List<Object?> get props => [
-        settings,
-        baseUrl,
-        token,
-        recentProjects,
-        loading,
-        saving,
-        dirty,
-        section,
-        selectedWorkflowId,
-        selectedStepId,
-        expandedPersonaId,
-        error,
-        saved,
-      ];
+    settings,
+    baseUrl,
+    token,
+    recentProjects,
+    loading,
+    saving,
+    dirty,
+    section,
+    selectedWorkflowId,
+    selectedStepId,
+    expandedPersonaId,
+    error,
+    saved,
+  ];
 }
 
 class SettingsCubit extends Cubit<SettingsState> {
@@ -147,11 +147,11 @@ class SettingsCubit extends Cubit<SettingsState> {
     this._projects,
     this._pickFolder,
   ) : super(
-          SettingsState(
-            baseUrl: _dio.config.baseUrl,
-            token: _dio.config.apiToken,
-          ),
-        );
+        SettingsState(
+          baseUrl: _dio.config.baseUrl,
+          token: _dio.config.apiToken,
+        ),
+      );
 
   final GetSettings _load;
   final SaveSettings _save;
@@ -187,28 +187,26 @@ class SettingsCubit extends Cubit<SettingsState> {
       ),
     );
     final result = await _load();
-    result.fold(
-      (f) => emit(state.copyWith(loading: false, error: f.message)),
-      (s) {
-        final selectedWf = state.selectedWorkflowId;
-        final stillExists = selectedWf != null &&
-            s.workflows.any((w) => w.id == selectedWf);
-        emit(
-          state.copyWith(
-            settings: s,
-            loading: false,
-            dirty: false,
-            clearError: true,
-            selectedWorkflowId: stillExists
-                ? selectedWf
-                : (s.workflows.isNotEmpty ? s.workflows.first.id : null),
-            clearSelectedWorkflow:
-                !stillExists && s.workflows.isEmpty,
-            clearSelectedStep: true,
-          ),
-        );
-      },
-    );
+    result.fold((f) => emit(state.copyWith(loading: false, error: f.message)), (
+      s,
+    ) {
+      final selectedWf = state.selectedWorkflowId;
+      final stillExists =
+          selectedWf != null && s.workflows.any((w) => w.id == selectedWf);
+      emit(
+        state.copyWith(
+          settings: s,
+          loading: false,
+          dirty: false,
+          clearError: true,
+          selectedWorkflowId: stillExists
+              ? selectedWf
+              : (s.workflows.isNotEmpty ? s.workflows.first.id : null),
+          clearSelectedWorkflow: !stillExists && s.workflows.isEmpty,
+          clearSelectedStep: true,
+        ),
+      );
+    });
     await loadRecents();
   }
 
@@ -216,6 +214,24 @@ class SettingsCubit extends Cubit<SettingsState> {
     final recents = await _projects.getRecents();
     if (isClosed) return;
     emit(state.copyWith(recentProjects: recents));
+  }
+
+  Future<void> refreshAgentModels(String agentId) async {
+    try {
+      emit(state.copyWith(loading: true, clearError: true, saved: false));
+      await _dio.dio.get<dynamic>(
+        '/api/agents/${Uri.encodeComponent(agentId)}/models',
+      );
+      await load(section: SettingsSectionId.agents);
+    } catch (error) {
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          loading: false,
+          error: 'Could not load models for $agentId: $error',
+        ),
+      );
+    }
   }
 
   void setBaseUrl(String v) =>
@@ -292,8 +308,8 @@ class SettingsCubit extends Cubit<SettingsState> {
     final agentId = agents.isNotEmpty
         ? agents.first.id
         : (state.settings.editorAgentId.isNotEmpty
-            ? state.settings.editorAgentId
-            : 'grok');
+              ? state.settings.editorAgentId
+              : 'grok');
     final p = PersonaEntity(
       id: newLocalId('persona'),
       name: 'New persona',
@@ -302,9 +318,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       access: PersonaAccess.readWrite,
     );
     updateSettings(
-      state.settings.copyWith(
-        personas: [...state.settings.personas, p],
-      ),
+      state.settings.copyWith(personas: [...state.settings.personas, p]),
     );
     emit(state.copyWith(expandedPersonaId: p.id, dirty: true, saved: false));
   }
@@ -344,8 +358,7 @@ class SettingsCubit extends Cubit<SettingsState> {
     }
     updateSettings(
       state.settings.copyWith(
-        personas:
-            state.settings.personas.where((p) => p.id != id).toList(),
+        personas: state.settings.personas.where((p) => p.id != id).toList(),
       ),
     );
     if (state.expandedPersonaId == id) {
@@ -366,12 +379,7 @@ class SettingsCubit extends Cubit<SettingsState> {
   }
 
   void selectStep(String? id) {
-    emit(
-      state.copyWith(
-        selectedStepId: id,
-        clearSelectedStep: id == null,
-      ),
-    );
+    emit(state.copyWith(selectedStepId: id, clearSelectedStep: id == null));
   }
 
   void addWorkflowFromTemplate(RecipeTemplate tpl) {
@@ -390,9 +398,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       fallbackAgentId: state.settings.editorAgentId,
     );
     updateSettings(
-      state.settings.copyWith(
-        workflows: [...state.settings.workflows, wf],
-      ),
+      state.settings.copyWith(workflows: [...state.settings.workflows, wf]),
     );
     emit(
       state.copyWith(
@@ -432,9 +438,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       updatedAt: DateTime.now(),
     );
     updateSettings(
-      state.settings.copyWith(
-        workflows: [...state.settings.workflows, wf],
-      ),
+      state.settings.copyWith(workflows: [...state.settings.workflows, wf]),
     );
     emit(
       state.copyWith(
@@ -454,10 +458,8 @@ class SettingsCubit extends Cubit<SettingsState> {
   }
 
   void removeWorkflow(String id) {
-    final next =
-        state.settings.workflows.where((w) => w.id != id).toList();
-    final clearDefault =
-        state.settings.defaultWorkflowId == id;
+    final next = state.settings.workflows.where((w) => w.id != id).toList();
+    final clearDefault = state.settings.defaultWorkflowId == id;
     updateSettings(
       state.settings.copyWith(
         workflows: next,
@@ -482,16 +484,12 @@ class SettingsCubit extends Cubit<SettingsState> {
     final copy = src.copyWith(
       id: newLocalId('wf'),
       name: '${src.name} (copy)',
-      steps: src.steps
-          .map((s) => s.copyWith(id: newLocalId('s')))
-          .toList(),
+      steps: src.steps.map((s) => s.copyWith(id: newLocalId('s'))).toList(),
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
     updateSettings(
-      state.settings.copyWith(
-        workflows: [...state.settings.workflows, copy],
-      ),
+      state.settings.copyWith(workflows: [...state.settings.workflows, copy]),
     );
     emit(
       state.copyWith(
@@ -533,8 +531,7 @@ class SettingsCubit extends Cubit<SettingsState> {
     if (persona != null && next.agentId != persona.agentId) {
       next = next.copyWith(agentId: persona.agentId);
     }
-    final steps =
-        wf.steps.map((s) => s.id == next.id ? next : s).toList();
+    final steps = wf.steps.map((s) => s.id == next.id ? next : s).toList();
     updateWorkflow(wf.copyWith(steps: steps, updatedAt: DateTime.now()));
   }
 
@@ -584,7 +581,8 @@ class SettingsCubit extends Cubit<SettingsState> {
       if (isWriteCapableStepJob(wf.steps[i].job)) lastWrite = i;
     }
     if (lastWrite < 0) return;
-    final ro = state.settings.personas
+    final ro =
+        state.settings.personas
             .where((p) => p.access == PersonaAccess.readOnly)
             .firstOrNull ??
         state.settings.personas.firstOrNull;

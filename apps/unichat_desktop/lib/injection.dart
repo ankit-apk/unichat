@@ -30,8 +30,11 @@ import 'domain/usecases/get_run_diff.dart';
 import 'domain/usecases/get_settings.dart';
 import 'domain/usecases/get_timeline.dart';
 import 'domain/usecases/list_conversations.dart';
+import 'domain/usecases/list_runs.dart';
 import 'domain/usecases/pick_project_folder.dart';
 import 'domain/usecases/save_settings.dart';
+import 'domain/usecases/create_tickets_from_plan.dart';
+import 'domain/usecases/review_run_response.dart';
 import 'domain/usecases/start_run.dart';
 import 'presentation/bloc/chat/chat_cubit.dart';
 import 'presentation/bloc/connection/connection_cubit.dart';
@@ -41,6 +44,7 @@ import 'presentation/bloc/git/git_cubit.dart';
 import 'presentation/bloc/permission/permission_cubit.dart';
 import 'presentation/bloc/run/run_cubit.dart';
 import 'presentation/bloc/settings/settings_cubit.dart';
+import 'presentation/bloc/round_table/round_table_cubit.dart';
 import 'presentation/bloc/theme/theme_cubit.dart';
 import 'presentation/bloc/tickets/tickets_cubit.dart';
 
@@ -80,15 +84,11 @@ Future<void> configureDependencies({
   }
 
   // Desktop services (safe no-ops / unsupported on web).
-  sl.registerLazySingleton<DesktopNotifications>(
-    DesktopNotifications.desktop,
-  );
+  sl.registerLazySingleton<DesktopNotifications>(DesktopNotifications.desktop);
   sl.registerLazySingleton<TrayService>(TrayService.new);
   sl.registerLazySingleton<HotkeysService>(HotkeysService.new);
 
-  sl.registerLazySingleton<DioClient>(
-    () => DioClient(config: connection),
-  );
+  sl.registerLazySingleton<DioClient>(() => DioClient(config: connection));
 
   sl.registerLazySingleton<UnichatRemoteDatasource>(
     () => UnichatRemoteDatasource(sl<DioClient>()),
@@ -110,9 +110,7 @@ Future<void> configureDependencies({
     () => SettingsRepositoryImpl(sl<UnichatRemoteDatasource>()),
   );
 
-  sl.registerLazySingleton<ProjectRepository>(
-    ProjectRepositoryImpl.new,
-  );
+  sl.registerLazySingleton<ProjectRepository>(ProjectRepositoryImpl.new);
 
   sl.registerLazySingleton<RunRepository>(
     () => RunRepositoryImpl(sl<UnichatRemoteDatasource>()),
@@ -135,6 +133,9 @@ Future<void> configureDependencies({
   sl.registerLazySingleton(() => SaveSettings(sl()));
   sl.registerLazySingleton(PickProjectFolder.new);
   sl.registerLazySingleton(() => StartRun(sl()));
+  sl.registerLazySingleton(() => ReviewRunResponse(sl()));
+  sl.registerLazySingleton(() => CreateTicketsFromPlan(sl()));
+  sl.registerLazySingleton(() => ListRuns(sl()));
   sl.registerLazySingleton(() => ApplyRun(sl()));
   sl.registerLazySingleton(() => CancelRun(sl()));
   sl.registerLazySingleton(() => GetRunDiff(sl()));
@@ -149,10 +150,7 @@ Future<void> configureDependencies({
     ),
   );
   sl.registerLazySingleton(
-    () => ConversationsCubit(
-      sl<ListConversations>(),
-      sl<CreateConversation>(),
-    ),
+    () => ConversationsCubit(sl<ListConversations>(), sl<CreateConversation>()),
   );
   sl.registerLazySingleton(
     () => SettingsCubit(
@@ -177,9 +175,7 @@ Future<void> configureDependencies({
       notifications: sl<DesktopNotifications>(),
     ),
   );
-  sl.registerLazySingleton(
-    () => GitCubit(sl<GitRepository>()),
-  );
+  sl.registerLazySingleton(() => GitCubit(sl<GitRepository>()));
   sl.registerLazySingleton(
     () => TicketsCubit(
       sl<ConversationRepository>(),
@@ -192,6 +188,9 @@ Future<void> configureDependencies({
     () => ChatCubit(
       sl<GetTimeline>(),
       sl<StartRun>(),
+      sl<ReviewRunResponse>(),
+      sl<CreateTicketsFromPlan>(),
+      sl<ListRuns>(),
       sl<RunCubit>(),
       sl<SettingsCubit>(),
       sl<PermissionCubit>(),
@@ -199,7 +198,7 @@ Future<void> configureDependencies({
     ),
   );
   // Factory: each Diff Inspector opens a fresh cubit.
-  sl.registerFactory(
-    () => DiffCubit(sl<GetRunDiff>(), sl<ApplyRun>()),
-  );
+  sl.registerFactory(() => DiffCubit(sl<GetRunDiff>(), sl<ApplyRun>()));
+  // Factory: each Round table visit gets a fresh cubit.
+  sl.registerFactory(() => RoundTableCubit(sl<UnichatRemoteDatasource>()));
 }

@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { v4 as uuid } from "uuid";
 import type {
   AgentConfig,
+  AgentSelection,
   BaselineMode,
   ConversationMode,
   ReviewResult,
@@ -32,6 +33,11 @@ import { getAgent } from "../acp/registry.js";
 import { evaluateGates, needsRevision, parseReviewFromText } from "./gates.js";
 import { runTestsInIsolation } from "./tests.js";
 import { loadSettings, resolvePipelineAgents } from "../settings/store.js";
+import {
+  defaultAgentSelection,
+  normalizeAgentSelection,
+  resolveAgentSelection,
+} from "../agents/selection.js";
 import { decideReviewHandoff, isTransientAgentError } from "./handoff.js";
 import { getSessionPool } from "./session_pool.js";
 import { BlobStore } from "../workspace/blobs.js";
@@ -81,6 +87,12 @@ import {
   missionStageFromRunState,
   missionLabel,
 } from "./control_plan.js";
+
+function agentTimelineActor(agentId: string): TimelineEvent["actor"] {
+  if (agentId === "codex") return "codex";
+  if (agentId === "grok") return "grok";
+  return "agent";
+}
 
 function resetTicket(
   store: UniChatStore,
@@ -152,6 +164,10 @@ export interface RunOptions {
   autoApprovePermissions?: boolean;
   editorAgent?: AgentConfig;
   reviewerAgent?: AgentConfig | null;
+  /** Conversation-level proposer/model selection. */
+  proposerSelection?: AgentSelection;
+  /** Conversation-level reviewer/model selection; null disables optional review. */
+  reviewerSelection?: AgentSelection | null;
   /** auto | ask | plan | tickets | execute | workflow (+ legacy change/implement/full/fast) */
   mode?: ConversationMode;
   /** Skip second-agent review (advanced; was "fast") */
@@ -300,19 +316,52 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
     let primary: AgentConfig;
     let reviewer: AgentConfig | null;
+    let proposerSelection: AgentSelection;
+    let reviewerSelection: AgentSelection | null;
     try {
-      const resolved = resolvePipelineAgents(settingsEarly);
-      primary = opts.editorAgent ?? resolved.editor;
+      const conversation = opts.store.getConversation(opts.conversationId);
+      proposerSelection =
+        normalizeAgentSelection(
+          settingsEarly,
+          opts.proposerSelection ??
+            run.taskContext?.proposer ??
+            conversation?.proposer,
+          "proposer",
+        ) ??
+        defaultAgentSelection(settingsEarly, "proposer")!;
+      reviewerSelection = normalizeAgentSelection(
+        settingsEarly,
+        opts.reviewerSelection !== undefined
+          ? opts.reviewerSelection
+          : run.taskContext?.reviewer !== undefined
+            ? run.taskContext.reviewer
+            : conversation?.reviewer,
+        "reviewer",
+      );
+      primary =
+        opts.editorAgent ??
+        resolveAgentSelection(settingsEarly, proposerSelection, "primary");
       reviewer =
         opts.reviewerAgent !== undefined
           ? opts.reviewerAgent
-          : resolved.reviewer;
+          : reviewerSelection
+            ? resolveAgentSelection(
+                settingsEarly,
+                reviewerSelection,
+                "reviewer",
+              )
+            : null;
     } catch {
       primary = opts.editorAgent ?? getAgent("grok");
       reviewer =
         opts.reviewerAgent !== undefined
           ? opts.reviewerAgent
           : getAgent("codex");
+      proposerSelection =
+        opts.proposerSelection ?? { agentId: primary.id };
+      reviewerSelection = reviewer
+        ? opts.reviewerSelection ?? { agentId: reviewer.id }
+        : null;
     }
 
     const useSecond =
@@ -326,11 +375,6 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       mode: runMode,
       chatVisible: true,
     });
-
-    // Ask / Plan / Tickets: primary is RO (reviewer role for FS mediation)
-    if (runMode === "ask" || runMode === "plan" || runMode === "tickets") {
-      primary = { ...primary, role: "reviewer" };
-    }
 
     // Execute: optional skip second-agent concrete review
     if (runMode === "execute" && (skipReview || !useSecond)) {
@@ -504,6 +548,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
     // Full task context for ALL agent prompts (never pass only "do")
     run.taskContext = {
+      ...(run.taskContext ?? {}),
       userIntent: opts.prompt,
       mode: runMode,
       ticketId: implementTicket?.id,
@@ -514,6 +559,8 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         ? `Implement ONLY ticket ${implementTicket.id}: ${implementTicket.title}. Acceptance: ${implementTicket.description}`
         : undefined,
       lastReviewFeedback: run.checkpoint?.lastReviewSummary,
+      proposer: proposerSelection,
+      reviewer: reviewerSelection,
     };
     opts.store.updateRun(run);
 
@@ -525,11 +572,11 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
     const dest = path.resolve(opts.destinationRoot);
     const mode = opts.baselineMode ?? run.baselineMode;
     const epoch = opts.store.getConversationEpoch(opts.conversationId);
-    // RO modes must not leave a sticky dirty epoch for later execute.
-    // Execute with unapplied review tickets also refuses reuse (blocked above).
+    // One stable isolation epoch per conversation keeps ACP cwd/session identity
+    // stable across turns. Read-only modes use an RO sandbox and RO ACP root;
+    // Execute receives a separate RW session for the same cwd.
     const mutateMode = runMode === "execute";
     const canReuseEpoch =
-      mutateMode &&
       !opts.forceNewSessions &&
       !!epoch &&
       epoch.destinationRoot === dest &&
@@ -679,23 +726,19 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       run.isolationPath = iso.isolationPath;
       run.baselineId = iso.baseline.baselineId;
       opts.store.updateRun(run);
-      // Only sticky-epoch mutate modes; ask/plan isolation is disposable
-      // and must not clear an existing mutate epoch (e.g. awaiting_approval).
-      if (mutateMode) {
-        const prevGen = epoch?.generation ?? 0;
-        opts.store.setConversationEpoch({
-          conversationId: opts.conversationId,
-          destinationRoot: dest,
-          baselineMode: mode,
-          isolationPath: iso.isolationPath,
-          baselineId: iso.baseline.baselineId,
-          workDir,
-          baselineInventoryPath: invPath,
-          blobRoot,
-          generation: prevGen + 1,
-          updatedAt: new Date().toISOString(),
-        });
-      }
+      const prevGen = epoch?.generation ?? 0;
+      opts.store.setConversationEpoch({
+        conversationId: opts.conversationId,
+        destinationRoot: dest,
+        baselineMode: mode,
+        isolationPath: iso.isolationPath,
+        baselineId: iso.baseline.baselineId,
+        workDir,
+        baselineInventoryPath: invPath,
+        blobRoot,
+        generation: prevGen + 1,
+        updatedAt: new Date().toISOString(),
+      });
       setCheckpoint({
         stage: "c1_isolation",
         isolationPath: iso.isolationPath,
@@ -715,7 +758,8 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           isolationPath: iso.isolationPath,
           baselineId: iso.baseline.baselineId,
           blobRoot,
-          stickyEpoch: mutateMode,
+          stickyEpoch: true,
+          readOnlySeat: !mutateMode,
         },
       );
     }
@@ -731,12 +775,8 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
     const pool = getSessionPool(opts.store);
     const forceNew = Boolean(opts.forceNewSessions);
 
-    // Ask/Plan: ACP role reviewer → read-only fs mediation.
-    // OS sandbox for the *primary* process is always "editor" so Grok can write
-    // ~/.grok / session caches. (Old path used reviewer seatbelt → FS_PERMISSION_DENIED.)
-    // True second-agent reviewers still use reviewer seatbelt via role=reviewer.
-    const primaryRole =
-      runMode === "ask" || runMode === "plan" ? "reviewer" : "editor";
+    const primaryReadOnly = isReadOnlyMode(runMode);
+    const primaryRole = "editor" as const;
 
     // Editor session (sticky within cwd)
     const editorBind = await pool.getOrCreate({
@@ -748,15 +788,23 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
       runId: run.id,
       forceNew,
       dataRoot: opts.dataRoot,
-      sandboxMode: "editor",
+      sandboxMode: primaryReadOnly ? "reviewer" : "editor",
+      workspaceAccess: primaryReadOnly ? "read-only" : "read-write",
     });
     const editorClient = editorBind.client;
     attachClient(run.id, editorClient);
     emit(
       "agent_session",
-      primary.id === "codex" ? "codex" : "grok",
+      agentTimelineActor(primary.id),
       `${primary.name} session ${editorBind.sessionId}${editorBind.reused ? " (reused)" : ""}`,
-      { reused: editorBind.reused, agentId: primary.id, role: primaryRole },
+      {
+        reused: editorBind.reused,
+        replayed: editorBind.replayed,
+        agentId: primary.id,
+        role: "proposer",
+        access: primaryReadOnly ? "read-only" : "read-write",
+        selection: proposerSelection,
+      },
     );
 
     let reviewerClient: AcpClient | null = null;
@@ -938,7 +986,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
         });
         emit(
           "edit_done",
-          primary.id === "codex" ? "codex" : "grok",
+          agentTimelineActor(primary.id),
           truncate(editResult.text, 400),
           {
             stopReason: editResult.stopReason,
@@ -1044,6 +1092,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
           let askReviewSummary = "Ask complete";
           let askFindings: import("../types.js").Finding[] = [];
+          let askReviewed = false;
           const wantAskReview =
             (opts.reviewAskWithSecondAgent ??
               settingsPipe2.reviewAskWithSecondAgent === true) &&
@@ -1074,6 +1123,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
                 forceNew,
                 dataRoot: opts.dataRoot,
                 sandboxMode: "reviewer",
+                workspaceAccess: "read-only",
               });
               attachClient(run.id, reviewBind.client);
               const pr = await withTransientRetry(
@@ -1086,12 +1136,14 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               const parsed = parseReviewFromText(
                 pr.text,
                 iso.baseline.baselineId,
+                { requireTreeBinding: false },
               );
+              askReviewed = true;
               askReviewSummary = parsed.summary || pr.text.slice(0, 500);
               askFindings = parsed.findings;
               emit(
                 "plan_review_done",
-                askReviewer.id === "codex" ? "codex" : "grok",
+                agentTimelineActor(askReviewer.id),
                 `Answer review: ${parsed.status} — ${truncate(parsed.summary, 200)}`,
                 { chatVisible: true, review: parsed, fullText: pr.text },
               );
@@ -1120,6 +1172,23 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             changeCount: 0,
             reviewStatus: askFindings.length ? "needs_attention" : "aligned",
             reviewSummary: askReviewSummary,
+          });
+          setCheckpoint({
+            stage: "c7_outcome",
+            lastEditorText: editResult.text,
+            changeCount: 0,
+            retryable: false,
+            taskContext: run.taskContext,
+            evidencePath,
+            synthesisTitle: synthesis.title,
+            missionStage: "done",
+            reviewAvailable: true,
+            reviewCount: askReviewed ? 1 : 0,
+            reviewedAt: askReviewed ? new Date().toISOString() : undefined,
+            reviewedBy: askReviewed
+              ? reviewerSelection ?? undefined
+              : undefined,
+            reviewSummary: askReviewed ? askReviewSummary : undefined,
           });
           // Chat shows agent prose first; synthesis stays in run card / evidence
           emitFinalReply(
@@ -1195,13 +1264,26 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             "answered",
             { synthesis: te.synthesis, evidencePath: te.evidencePath },
           );
+          setCheckpoint({
+            stage: "c7_outcome",
+            lastEditorText: editResult.text,
+            changeCount: 0,
+            retryable: false,
+            taskContext: run.taskContext,
+            evidencePath: te.evidencePath,
+            synthesisTitle: te.synthesis.title,
+            missionStage: "done",
+            reviewAvailable: true,
+            reviewCount: 0,
+          });
           return run;
         }
 
-        // Plan mode: prose + tickets, optional second-harness review, no apply
+        // Plan mode: prose only; tickets are a separate Create tickets action
         if (runMode === "plan") {
-          let plan = parsePlanFromText(editResult.text);
-          // Merge with existing board via ticket_ops when present
+          let plan = parsePlanFromText(editResult.text, { inventTickets: false });
+          let planReviewed = false;
+          // Merge ticket_ops only when the model actually emitted board ops
           const merged = applyTicketOps(
             conversationPlan,
             editResult.text,
@@ -1217,11 +1299,17 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               approvalStatus: "draft",
             };
           } else {
-            plan = { ...plan, approvalStatus: "draft" };
+            plan = {
+              ...plan,
+              tickets: conversationPlan?.tickets?.length
+                ? conversationPlan.tickets
+                : plan.tickets,
+              approvalStatus: "draft",
+            };
           }
           const wantPlanReview =
             (opts.reviewPlanWithSecondAgent ??
-              settingsPipe2.reviewPlanWithSecondAgent !== false) &&
+              settingsPipe2.reviewPlanWithSecondAgent === true) &&
             useSecond &&
             reviewer;
           // Re-enable reviewer for plan review (was nullified by RO skipReview)
@@ -1251,6 +1339,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
                 forceNew,
                 dataRoot: opts.dataRoot,
                 sandboxMode: "reviewer",
+                workspaceAccess: "read-only",
               });
               reviewerClient = reviewBind.client;
               attachClient(run.id, reviewBind.client);
@@ -1264,7 +1353,9 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               const parsed = parseReviewFromText(
                 pr.text,
                 iso.baseline.baselineId,
+                { requireTreeBinding: false },
               );
+              planReviewed = true;
               const afterReview = applyTicketOps(plan, pr.text, "plan_draft");
               plan = {
                 ...afterReview.plan,
@@ -1275,7 +1366,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
               };
               emit(
                 "plan_review_done",
-                planReviewer.id === "codex" ? "codex" : "grok",
+                agentTimelineActor(planReviewer.id),
                 `Plan review: ${parsed.status} — ${truncate(parsed.summary, 200)}`,
                 {
                   chatVisible: true,
@@ -1303,7 +1394,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           emit(
             "plan_ready",
             "system",
-            `Plan ready · ${plan.tickets.length} ticket(s) · draft — Approve to Execute` +
+            `Plan ready · draft — Get reviewed or Create tickets` +
               (plan.reviewNotes ? " · second harness reviewed" : ""),
             { chatVisible: true, plan, needsApproval: true },
           );
@@ -1349,6 +1440,22 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
             evidencePath: planEvidence.evidencePath,
             synthesisTitle: planEvidence.synthesis.title,
             missionStage: "done",
+            reviewAvailable: true,
+            ticketsAvailable: true,
+            ticketsReady: Boolean(
+              plan.tickets.some(
+                (t) =>
+                  t.execution &&
+                  Array.isArray(t.execution.fileChanges) &&
+                  t.execution.fileChanges.length > 0,
+              ),
+            ),
+            reviewCount: planReviewed ? 1 : 0,
+            reviewedAt: planReviewed ? new Date().toISOString() : undefined,
+            reviewedBy: planReviewed
+              ? reviewerSelection ?? undefined
+              : undefined,
+            reviewSummary: planReviewed ? plan.reviewNotes : undefined,
           });
           return run;
         }
@@ -1470,7 +1577,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
           if (round === startRound || !revBind.reused) {
             emit(
               "agent_session",
-              reviewer.id === "codex" ? "codex" : "grok",
+              agentTimelineActor(reviewer.id),
               `${reviewer.name} session ${revBind.sessionId}${revBind.reused ? " (reused)" : ""}`,
               { reused: revBind.reused, agentId: reviewer.id },
             );
@@ -1512,7 +1619,7 @@ export async function executeAlignRun(opts: RunOptions): Promise<RunRecord> {
 
           emit(
             "review_done",
-            reviewer.id === "codex" ? "codex" : "grok",
+            agentTimelineActor(reviewer.id),
             `${review.status}: ${truncate(review.summary, 300)}`,
             {
               review,
@@ -2062,7 +2169,7 @@ function emitFinalReply(
 ): void {
   emit(
     "final_reply",
-    primary.id === "codex" ? "codex" : "grok",
+    agentTimelineActor(primary.id),
     truncate(replyText, 400),
     {
       fullText: replyText,
@@ -2687,7 +2794,7 @@ function pauseForMoreCycles(
   if (args.lastEditorText.trim()) {
     emit(
       "draft_reply",
-      args.primary.id === "codex" ? "codex" : "grok",
+      agentTimelineActor(args.primary.id),
       truncate(args.lastEditorText, 400),
       {
         fullText: args.lastEditorText,

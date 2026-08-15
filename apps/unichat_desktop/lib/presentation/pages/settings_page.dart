@@ -14,6 +14,7 @@ import '../widgets/settings/pipeline_section.dart';
 import '../widgets/settings/recipes_section.dart';
 import '../widgets/settings/settings_section_id.dart';
 import '../widgets/settings/workspace_section.dart';
+import '../widgets/uni_logo.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
@@ -139,6 +140,8 @@ class _SettingsPageState extends State<SettingsPage> {
                               },
                             ),
                             const SizedBox(width: 4),
+                            const UniLogo(size: 22),
+                            const SizedBox(width: 10),
                             Text('Settings', style: theme.textTheme.titleLarge),
                             const SizedBox(width: 12),
                             Expanded(
@@ -197,7 +200,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             child: ListView(
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               children: [
-                                for (final id in SettingsSectionId.values)
+                                for (final id in SettingsSectionIdX.visible)
                                   _NavTile(
                                     icon: _iconFor(id),
                                     label: id.label,

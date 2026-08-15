@@ -3,11 +3,20 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/safety_state.dart';
 import '../bloc/git/git_cubit.dart';
+import 'safety_badge.dart';
 
-/// Compact git branch chip — branch name, dirty ●, branch dropdown + create.
+/// Compact git branch chip — branch · path · safety (web `.status-bar`).
 class GitStatusBar extends StatelessWidget {
-  const GitStatusBar({super.key});
+  const GitStatusBar({
+    super.key,
+    this.safety,
+    this.path = '',
+  });
+
+  final SafetyState? safety;
+  final String path;
 
   Future<void> _promptCreateBranch(BuildContext context) async {
     final controller = TextEditingController();
@@ -51,16 +60,25 @@ class GitStatusBar extends StatelessWidget {
     return BlocBuilder<GitCubit, GitUiState>(
       builder: (context, state) {
         if (!state.visible && !state.loading) {
-          if (state.folder.isEmpty) return const SizedBox.shrink();
-          // Folder set but not a repo — minimal hint.
           return _bar(
             context,
-            child: Text(
-              state.error ?? 'Not a git repository',
-              style: GoogleFonts.outfit(
-                fontSize: 11,
-                color: context.uni.muted,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    state.error ??
+                        (state.folder.isEmpty
+                            ? (path.isEmpty ? 'No project' : path)
+                            : 'Not a git repository'),
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.outfit(
+                      fontSize: 11,
+                      color: context.uni.muted,
+                    ),
+                  ),
+                ),
+                if (safety != null) SafetyBadge(state: safety!),
+              ],
             ),
           );
         }
@@ -211,6 +229,23 @@ class GitStatusBar extends StatelessWidget {
                     ),
                   ),
                 ),
+              ],
+              const Spacer(),
+              if (path.isNotEmpty)
+                Flexible(
+                  child: Text(
+                    path,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: GoogleFonts.ibmPlexMono(
+                      fontSize: 11,
+                      color: context.uni.muted,
+                    ),
+                  ),
+                ),
+              if (safety != null) ...[
+                const SizedBox(width: 12),
+                SafetyBadge(state: safety!),
               ],
             ],
           ),

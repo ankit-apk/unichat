@@ -23,6 +23,9 @@ class RunUiState extends Equatable {
     this.events = const [],
     this.applying = false,
     this.error,
+    this.canReviewResponse = false,
+    this.canCreateTickets = false,
+    this.canExecuteTickets = false,
   });
 
   final String? runId;
@@ -35,6 +38,9 @@ class RunUiState extends Equatable {
   final List<TimelineEventEntity> events;
   final bool applying;
   final String? error;
+  final bool canReviewResponse;
+  final bool canCreateTickets;
+  final bool canExecuteTickets;
 
   bool get isActive => phase.isRunning;
   bool get canApply =>
@@ -78,6 +84,9 @@ class RunUiState extends Equatable {
     bool? applying,
     String? error,
     bool clearError = false,
+    bool? canReviewResponse,
+    bool? canCreateTickets,
+    bool? canExecuteTickets,
   }) {
     return RunUiState(
       runId: runId ?? this.runId,
@@ -90,22 +99,28 @@ class RunUiState extends Equatable {
       events: events ?? this.events,
       applying: applying ?? this.applying,
       error: clearError ? null : (error ?? this.error),
+      canReviewResponse: canReviewResponse ?? this.canReviewResponse,
+      canCreateTickets: canCreateTickets ?? this.canCreateTickets,
+      canExecuteTickets: canExecuteTickets ?? this.canExecuteTickets,
     );
   }
 
   @override
   List<Object?> get props => [
-        runId,
-        conversationId,
-        phase,
-        outcome,
-        changeCount,
-        stageLabel,
-        castRows,
-        events,
-        applying,
-        error,
-      ];
+    runId,
+    conversationId,
+    phase,
+    outcome,
+    changeCount,
+    stageLabel,
+    castRows,
+    events,
+    applying,
+    error,
+    canReviewResponse,
+    canCreateTickets,
+    canExecuteTickets,
+  ];
 }
 
 class RunCubit extends Cubit<RunUiState> {
@@ -113,8 +128,8 @@ class RunCubit extends Cubit<RunUiState> {
     this._applyRun,
     this._cancelRun, {
     DesktopNotifications? notifications,
-  })  : _notifications = notifications ?? DesktopNotifications.noop,
-        super(const RunUiState());
+  }) : _notifications = notifications ?? DesktopNotifications.noop,
+       super(const RunUiState());
 
   final ApplyRun _applyRun;
   final CancelRun _cancelRun;
@@ -140,17 +155,69 @@ class RunCubit extends Cubit<RunUiState> {
     );
   }
 
+  void hydrate(RunEntity run) {
+    emit(
+      RunUiState(
+        runId: run.id,
+        conversationId: run.conversationId,
+        phase: run.state,
+        outcome: run.outcome,
+        changeCount: run.changeCount,
+        stageLabel: run.canReviewResponse
+            ? 'Proposer finished'
+            : run.canApply
+            ? 'Ready to apply'
+            : run.outcome == RunOutcome.applied
+            ? 'Applied'
+            : run.state == RunState.completed
+            ? 'Complete'
+            : run.state.apiValue,
+        canReviewResponse: run.canReviewResponse,
+        canCreateTickets: run.canCreateTickets,
+        canExecuteTickets: run.canExecuteTickets,
+        error: run.error,
+      ),
+    );
+  }
+
+  /// An optional prose review must never turn the already-completed proposer
+  /// response into a failed run. Keep the action retryable.
+  void markResponseReviewFailed(String message) {
+    emit(
+      state.copyWith(
+        phase: RunState.completed,
+        outcome: state.outcome ?? RunOutcome.answered,
+        stageLabel: 'Review failed — proposer response kept',
+        error: message,
+        canReviewResponse: true,
+      ),
+    );
+  }
+
   void ingestEvent(TimelineEventEntity event) {
     final events = [...state.events, event];
     var phase = state.phase;
-    var stageLabel = event.summary.isNotEmpty ? event.summary : state.stageLabel;
+    var stageLabel = event.summary.isNotEmpty
+        ? event.summary
+        : state.stageLabel;
     var changeCount = state.changeCount;
     var outcome = state.outcome;
     String? error = state.error;
     var runId = state.runId ?? event.runId;
+    var canReviewResponse = state.canReviewResponse;
+    var canCreateTickets = state.canCreateTickets;
+    var canExecuteTickets = state.canExecuteTickets;
 
     final kind = event.kind.toLowerCase();
     final payload = event.payload ?? const <String, dynamic>{};
+    final nestedRunRaw = payload['run'];
+    final nestedRun = nestedRunRaw is Map
+        ? Map<String, dynamic>.from(nestedRunRaw)
+        : null;
+    final nestedCheckpointRaw = nestedRun?['checkpoint'];
+    final nestedCheckpoint = nestedCheckpointRaw is Map
+        ? Map<String, dynamic>.from(nestedCheckpointRaw)
+        : null;
 
     // Prefer payload counters before phase-driven notifications.
     if (payload['changeCount'] is num) {
@@ -191,8 +258,8 @@ class RunCubit extends Cubit<RunUiState> {
             detail: changeCount > 0
                 ? '$changeCount change(s) ready to apply'
                 : event.summary.isNotEmpty
-                    ? event.summary
-                    : null,
+                ? event.summary
+                : null,
           ),
         );
       });
@@ -200,9 +267,21 @@ class RunCubit extends Cubit<RunUiState> {
       phase = RunState.completed;
       outcome = RunOutcome.applied;
       stageLabel = 'Applied';
-    } else if (kind == 'completed' || kind == 'done') {
-      final stateStr = payload['state']?.toString();
-      final outcomeStr = payload['outcome']?.toString();
+    } else if (kind == 'completed' || kind == 'done' || kind == 'run_done') {
+      final stateStr =
+          nestedRun?['state']?.toString() ?? payload['state']?.toString();
+      final outcomeStr =
+          nestedRun?['outcome']?.toString() ?? payload['outcome']?.toString();
+      runId = nestedRun?['id']?.toString() ?? runId;
+      final nestedCount = nestedCheckpoint?['changeCount'];
+      if (nestedCount is num) changeCount = nestedCount.toInt();
+      canReviewResponse = nestedCheckpoint?['reviewAvailable'] == true ||
+          (nestedCheckpoint?['lastEditorText'] is String &&
+              (nestedCheckpoint?['lastEditorText'] as String)
+                  .trim()
+                  .isNotEmpty);
+      canCreateTickets = nestedCheckpoint?['ticketsAvailable'] == true;
+      canExecuteTickets = nestedCheckpoint?['ticketsReady'] == true;
       if (stateStr != null) phase = RunStateX.parse(stateStr);
       if (outcomeStr != null) outcome = RunOutcomeX.parse(outcomeStr);
       if (phase == RunState.awaitingApproval ||
@@ -218,6 +297,25 @@ class RunCubit extends Cubit<RunUiState> {
       } else {
         phase = phase.isTerminal ? phase : RunState.completed;
         stageLabel = event.summary.isNotEmpty ? event.summary : 'Done';
+      }
+    } else if (kind == 'review_start') {
+      phase = RunState.reviewing;
+      stageLabel = 'Reviewer is reading…';
+    } else if (kind == 'review_reply' || kind == 'review_done') {
+      phase = RunState.completed;
+      outcome = outcome ?? RunOutcome.answered;
+      canReviewResponse = true;
+      stageLabel = 'Reviewed';
+    } else if (kind == 'plan_ready') {
+      canCreateTickets = true;
+      final plan = payload['plan'];
+      if (plan is Map) {
+        final tickets = plan['tickets'];
+        if (tickets is List) {
+          canExecuteTickets = tickets.any(
+            (item) => item is Map && item['execution'] is Map,
+          );
+        }
       }
     } else if (kind == 'stage' ||
         kind == 'progress' ||
@@ -237,10 +335,7 @@ class RunCubit extends Cubit<RunUiState> {
       if (phase == RunState.created) phase = RunState.editing;
     }
 
-    final castRows = castTimelineFromEvents(
-      events,
-      running: phase.isRunning,
-    );
+    final castRows = castTimelineFromEvents(events, running: phase.isRunning);
 
     emit(
       state.copyWith(
@@ -252,6 +347,9 @@ class RunCubit extends Cubit<RunUiState> {
         castRows: castRows,
         events: events,
         error: error,
+        canReviewResponse: canReviewResponse,
+        canCreateTickets: canCreateTickets,
+        canExecuteTickets: canExecuteTickets,
         clearError: error == null,
       ),
     );

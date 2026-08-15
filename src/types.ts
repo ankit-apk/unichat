@@ -93,6 +93,24 @@ export interface AgentConfig {
   role: AgentRole;
   env?: Record<string, string>;
   cwd?: string;
+  /** Desired ACP v1 session config values, applied after new/load when advertised. */
+  sessionConfig?: Record<string, SessionOptionValue>;
+  /** Explicit selections that must not silently fall back to an agent default. */
+  requiredSessionConfig?: string[];
+}
+
+/**
+ * A user-selected model seat inside one conversation.
+ *
+ * `agentId` selects the ACP launcher/profile. `model` and `reasoning` are
+ * lightweight per-seat overrides layered over that profile's saved defaults.
+ * Keeping this separate from AgentConfig lets conversations persist intent
+ * without persisting commands, environment variables, or other launch data.
+ */
+export interface AgentSelection {
+  agentId: string;
+  model?: string;
+  reasoning?: string;
 }
 
 /** Generic session option value (mirrors ACP session config options). */
@@ -192,6 +210,47 @@ export type TicketStatus =
   | "done"
   | "blocked";
 
+export type TicketFileOperation = "modify" | "create" | "delete";
+
+/**
+ * One concrete, snapshot-bound file instruction for an executor.
+ *
+ * Existing-file instructions carry exact baseline lines plus an app-attested
+ * anchor/hash. New-file instructions omit line coordinates. The symbol and
+ * anchor let an executor relocate the target after an earlier dependency shifts
+ * line numbers without doing open-ended context research.
+ */
+export interface TicketFileInstruction {
+  path: string;
+  operation: TicketFileOperation;
+  startLine?: number;
+  endLine?: number;
+  symbol?: string;
+  instructions: string[];
+  /** App-derived excerpt from the captured baseline, never model-authoritative. */
+  anchor?: string;
+  /** SHA-256 of the full selected baseline line range. */
+  anchorHash?: string;
+}
+
+export interface TicketValidationStep {
+  command: string;
+  expected: string;
+}
+
+/** Executor-ready research packet produced only after round-table consensus. */
+export interface TicketExecutionSpec {
+  baselineId: string;
+  objective: string;
+  context: string[];
+  fileChanges: TicketFileInstruction[];
+  acceptanceCriteria: string[];
+  tests: TicketValidationStep[];
+  outOfScope?: string[];
+  /** Must be true before the deterministic ticket-readiness gate can pass. */
+  researchComplete: boolean;
+}
+
 export interface PlanTicket {
   id: string;
   title: string;
@@ -204,6 +263,8 @@ export interface PlanTicket {
   dependsOn?: string[];
   /** Short “yields / delivers” note for roadmap view. */
   yields?: string;
+  /** Optional for ordinary plans; required and certified for Round Table export. */
+  execution?: TicketExecutionSpec;
 }
 
 export interface ConversationPlan {
@@ -235,7 +296,7 @@ export interface PipelineSettings {
   defaultFolder: string;
   /** Default conversation mode for new chats. */
   defaultMode: ConversationMode;
-  /** When true, Execute skips second-agent concrete review (advanced). */
+  /** Legacy API compatibility. Safe built-ins ignore this and require review. */
   skipReviewDefault?: boolean;
   /**
    * When true, agent permission prompts are auto-allowed ("Do not ask permissions").
@@ -249,13 +310,13 @@ export interface PipelineSettings {
    * before editing (unless the prompt already includes clarifications).
    */
   clarifyFirst?: boolean;
-  /** When true, Plan mode runs a second-agent RO critique after the plan. */
+  /** Legacy API compatibility: auto-run a Plan critique. New clients use Run review. */
   reviewPlanWithSecondAgent?: boolean;
-  /** When true, Ask mode runs a second-agent RO critique of the answer. */
+  /** Legacy API compatibility: auto-run an Ask critique. New clients use Run review. */
   reviewAskWithSecondAgent?: boolean;
   /**
-   * Master toggle: use second harness for plan/ask review and execute review
-   * (unless skipReviewDefault). Default true when reviewer agent is set.
+   * Master toggle retained for compatibility with older pipeline calls.
+   * Concrete review requirements are enforced independently for safe built-ins.
    */
   useSecondHarness?: boolean;
   /** Optional default custom workflow id for composer. */
@@ -353,7 +414,13 @@ export interface TimelineEvent {
   runId?: string;
   roundId?: number;
   kind: string;
-  actor: "user" | "grok" | "codex" | "system" | "orchestrator";
+  actor:
+    | "user"
+    | "grok"
+    | "codex"
+    | "agent"
+    | "system"
+    | "orchestrator";
   summary: string;
   payload?: unknown;
   createdAt: string;
@@ -369,6 +436,10 @@ export interface Conversation {
   /** Per-conversation mode override (wishlist). */
   mode?: ConversationMode;
   plan?: ConversationPlan;
+  /** Sticky proposer seat for stock chat modes. */
+  proposer?: AgentSelection;
+  /** Sticky optional reviewer seat for on-demand / concrete review. */
+  reviewer?: AgentSelection | null;
 }
 
 /** Pipeline checkpoint for stage retry (see docs/PIPELINE_STRATEGY.md). */
@@ -423,6 +494,17 @@ export interface RunCheckpoint {
   synthesisTitle?: string;
   gatesOk?: boolean;
   missionStage?: string;
+  /** Conversational response can be reviewed after the proposer finishes. */
+  reviewAvailable?: boolean;
+  /** Plan run can mint executor tickets from the prose plan. */
+  ticketsAvailable?: boolean;
+  /** Executor packets exist on the conversation board. */
+  ticketsReady?: boolean;
+  /** Number of user-triggered post-response reviews completed. */
+  reviewCount?: number;
+  reviewedAt?: string;
+  reviewedBy?: AgentSelection;
+  reviewSummary?: string;
 }
 
 export interface RunRecord {
@@ -463,6 +545,9 @@ export interface TaskContext {
   lastReviewFeedback?: string;
   /** User answers from clarify-first turns. */
   clarifications?: string;
+  /** Exact seats used for this run; retries must not silently switch models. */
+  proposer?: AgentSelection;
+  reviewer?: AgentSelection | null;
 }
 
 export interface ConversationEpoch {
@@ -484,6 +569,9 @@ export interface SessionBinding {
   conversationId: string;
   role: "editor" | "reviewer";
   agentId: string;
+  /** Hash of launcher + model configuration (never raw secrets). */
+  configKey: string;
+  access: "read-only" | "read-write";
   acpSessionId: string;
   cwd: string;
   status: "live" | "closed" | "resumable";

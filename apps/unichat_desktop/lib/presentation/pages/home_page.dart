@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:collection/collection.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -9,8 +9,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/agent_profile.dart';
 import '../../domain/entities/conversation.dart';
-import '../../domain/entities/workflow.dart';
 import '../bloc/chat/chat_cubit.dart';
 import '../bloc/connection/connection_cubit.dart';
 import '../bloc/conversations/conversations_cubit.dart';
@@ -24,9 +24,11 @@ import '../router/app_router.dart';
 import '../widgets/composer_bar.dart';
 import '../widgets/conversation_tile.dart';
 import '../widgets/git_status_bar.dart';
+import '../widgets/live_stage_bar.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/permission_dialog.dart';
 import '../widgets/run_summary_card.dart';
+import '../widgets/uni_logo.dart';
 
 /// Desktop shell matching web `super-shell`: left-rail | center-stage | right-rail.
 class HomePage extends StatefulWidget {
@@ -233,9 +235,9 @@ class _HomePageState extends State<HomePage> {
     if (ok != true || !mounted) return;
     final folder = folderController.text.trim();
     if (folder.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Folder is required')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Folder is required')));
       return;
     }
     final settingsCubit = context.read<SettingsCubit>();
@@ -243,11 +245,11 @@ class _HomePageState extends State<HomePage> {
     final chatCubit = context.read<ChatCubit>();
     await settingsCubit.rememberFolder(folder);
     final conv = await conversationsCubit.create(
-          folder: folder,
-          title: titleController.text.trim().isEmpty
-              ? null
-              : titleController.text.trim(),
-        );
+      folder: folder,
+      title: titleController.text.trim().isEmpty
+          ? null
+          : titleController.text.trim(),
+    );
     if (conv != null && mounted) {
       await chatCubit.openConversation(conv);
       if (!mounted) return;
@@ -262,9 +264,9 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     await context.read<GitCubit>().load(path);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Project folder: $path')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Project folder: $path')));
   }
 
   @override
@@ -280,7 +282,12 @@ class _HomePageState extends State<HomePage> {
       },
       child: Scaffold(
         backgroundColor: context.uni.bg,
-        body: Row(
+        body: BlocListener<RunCubit, RunUiState>(
+          listenWhen: (prev, next) => !prev.canApply && next.canApply,
+          listener: (context, state) {
+            if (!_rightOpen) setState(() => _rightOpen = true);
+          },
+          child: Row(
           children: [
             _LeftRail(
               search: _search,
@@ -305,11 +312,11 @@ class _HomePageState extends State<HomePage> {
             if (_rightOpen) const _RightRail(),
           ],
         ),
+        ),
       ),
     );
   }
 }
-
 
 // ─── Left rail (web `.left-rail`) ───────────────────────────────────────────
 
@@ -358,37 +365,12 @@ class _LeftRail extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 12, 8, 8),
               child: Row(
                 children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: context.uni.accent,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'U',
-                      style: GoogleFonts.outfit(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                        color: context.uni.text,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'UNICHAT',
-                    style: GoogleFonts.outfit(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.06,
-                      color: context.uni.text,
-                    ),
-                  ),
+                  const UniBrand(logoSize: 28),
                   const Spacer(),
                   BlocBuilder<ThemeCubit, ThemeState>(
                     builder: (context, themeState) {
-                      final isLight = themeState.mode == ThemeMode.light ||
+                      final isLight =
+                          themeState.mode == ThemeMode.light ||
                           (themeState.mode == ThemeMode.system &&
                               MediaQuery.platformBrightnessOf(context) ==
                                   Brightness.light);
@@ -426,9 +408,8 @@ class _LeftRail extends StatelessWidget {
                 onToggle: onToggleProject,
                 onBrowse: () =>
                     context.read<SettingsCubit>().browseProjectFolder(),
-                onSelectRecent: (path) => context
-                    .read<SettingsCubit>()
-                    .applyProjectFolder(path),
+                onSelectRecent: (path) =>
+                    context.read<SettingsCubit>().applyProjectFolder(path),
                 onFolderDropped: onFolderDropped,
               ),
             ),
@@ -454,17 +435,17 @@ class _LeftRail extends StatelessWidget {
                   final color = conn.connected
                       ? context.uni.success
                       : conn.connecting || conn.startingServer
-                          ? context.uni.accent
-                          : context.uni.danger;
+                      ? context.uni.accent
+                      : context.uni.danger;
                   final label = conn.connected
                       ? (conn.serverManaged
-                          ? 'Local server · ready'
-                          : 'Connected')
+                            ? 'Local server · ready'
+                            : 'Connected')
                       : conn.startingServer
-                          ? 'Starting server…'
-                          : conn.connecting
-                              ? 'Connecting…'
-                              : (conn.error != null ? 'Server error' : 'Offline');
+                      ? 'Starting server…'
+                      : conn.connecting
+                      ? 'Connecting…'
+                      : (conn.error != null ? 'Server error' : 'Offline');
                   return Tooltip(
                     message: conn.error ?? conn.statusMessage ?? conn.baseUrl,
                     child: Row(
@@ -484,6 +465,61 @@ class _LeftRail extends StatelessWidget {
                     ),
                   );
                 },
+              ),
+            ),
+
+            // Round table entry (D036 — separate from chat)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 12, 10, 0),
+              child: Material(
+                color: context.uni.panel,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => context.push('/round-table'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.groups_3_rounded,
+                          size: 18,
+                          color: context.uni.accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Round table',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                'Multi-agent plan → tickets',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 10,
+                                  color: context.uni.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: context.uni.muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
 
@@ -518,15 +554,22 @@ class _LeftRail extends StatelessWidget {
               child: TextField(
                 controller: search,
                 onChanged: onQuery,
-                style: GoogleFonts.outfit(fontSize: 13, color: context.uni.text),
+                style: GoogleFonts.outfit(
+                  fontSize: 13,
+                  color: context.uni.text,
+                ),
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: 'Search chats',
                   prefixIcon: const Icon(Icons.search, size: 16),
-                  prefixIconConstraints:
-                      const BoxConstraints(minWidth: 32, minHeight: 32),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  prefixIconConstraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
                   filled: true,
                   fillColor: context.uni.inputBg,
                 ),
@@ -689,8 +732,8 @@ class _ProjectCardState extends State<_ProjectCard> {
                             _dragging
                                 ? 'Drop folder to set project'
                                 : widget.folder.isEmpty
-                                    ? 'Browse, drop, or pick recent'
-                                    : 'Protected · click to change',
+                                ? 'Browse, drop, or pick recent'
+                                : 'Protected · click to change',
                             style: GoogleFonts.outfit(
                               fontSize: 11,
                               color: context.uni.muted,
@@ -787,9 +830,9 @@ class _CenterStage extends StatelessWidget {
     final project = settings.defaultFolder.isEmpty
         ? 'No project'
         : settings.defaultFolder
-            .split(RegExp(r'[/\\]'))
-            .where((s) => s.isNotEmpty)
-            .last;
+              .split(RegExp(r'[/\\]'))
+              .where((s) => s.isNotEmpty)
+              .last;
 
     return ColoredBox(
       color: context.uni.bg,
@@ -828,7 +871,8 @@ class _CenterStage extends StatelessWidget {
                 ),
                 BlocBuilder<TicketsCubit, TicketsUiState>(
                   builder: (context, tickets) {
-                    final count = tickets.plan?.tickets.length ??
+                    final count =
+                        tickets.plan?.tickets.length ??
                         selected?.plan?.tickets.length ??
                         0;
                     if (count == 0) return const SizedBox.shrink();
@@ -888,8 +932,67 @@ class _CenterStage extends StatelessWidget {
                   },
                   icon: const Icon(Icons.refresh, size: 18),
                 ),
+                PopupMenuButton<void>(
+                  tooltip: 'Agents & config',
+                  icon: Icon(
+                    Icons.more_horiz,
+                    size: 18,
+                    color: context.uni.mutedStrong,
+                  ),
+                  itemBuilder: (context) {
+                    final chat = context.read<ChatCubit>();
+                    final agents = context
+                        .read<SettingsCubit>()
+                        .state
+                        .settings
+                        .agents;
+                    String nameOf(AgentSelectionEntity? seat, String fallback) {
+                      if (seat == null) return fallback;
+                      for (final agent in agents) {
+                        if (agent.id == seat.agentId) {
+                          final model = seat.model;
+                          return model == null || model.isEmpty
+                              ? agent.name
+                              : '${agent.name} · $model';
+                        }
+                      }
+                      return seat.agentId;
+                    }
+
+                    return [
+                      PopupMenuItem(
+                        enabled: false,
+                        child: Text(
+                          'Agents for this run',
+                          style: GoogleFonts.outfit(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        enabled: false,
+                        child: Text(
+                          'Proposer  ${formatSeatShortLabel(nameOf(chat.proposerSelection, 'Proposer'), 'Proposer')}',
+                          style: GoogleFonts.outfit(fontSize: 12),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        enabled: false,
+                        child: Text(
+                          'Reviewer  ${formatSeatShortLabel(nameOf(chat.reviewerSelection, 'Reviewer'), 'Reviewer')}',
+                          style: GoogleFonts.outfit(fontSize: 12),
+                        ),
+                      ),
+                    ];
+                  },
+                ),
               ],
             ),
+          ),
+
+          BlocBuilder<RunCubit, RunUiState>(
+            builder: (context, runState) => LiveStageBar(state: runState),
           ),
 
           // Timeline
@@ -898,27 +1001,17 @@ class _CenterStage extends StatelessWidget {
               builder: (context, chat) {
                 if (chat.conversationId == null && chat.messages.isEmpty) {
                   return _EmptyState(
-                    workflows:
-                        context.watch<SettingsCubit>().state.workflows,
-                    onPickRecipe: (id) {
-                      context.read<ChatCubit>().setWorkflowId(id);
-                    },
-                    onAsk: () {
-                      context.read<ChatCubit>().setMode(ConversationMode.ask);
-                      context.read<ChatCubit>().setComposerText(
-                            'Explain how this project is structured',
-                          );
-                    },
-                    onPlan: () {
-                      context.read<ChatCubit>().setMode(ConversationMode.plan);
-                      context
-                          .read<ChatCubit>()
-                          .setComposerText('Make a plan for ');
-                    },
-                    onExecute: () {
-                      context
-                          .read<ChatCubit>()
-                          .setMode(ConversationMode.execute);
+                    folder: context
+                        .watch<SettingsCubit>()
+                        .state
+                        .settings
+                        .defaultFolder,
+                    onPick: (recipeId, suggestion) {
+                      final chat = context.read<ChatCubit>();
+                      chat.setRecipeId(recipeId);
+                      if (suggestion.isNotEmpty) {
+                        chat.setComposerText(suggestion);
+                      }
                     },
                     onFolderDropped: onFolderDropped,
                   );
@@ -941,21 +1034,69 @@ class _CenterStage extends StatelessWidget {
           BlocBuilder<RunCubit, RunUiState>(
             builder: (context, runState) {
               final folder = context.watch<ChatCubit>().state.folder;
-              final settingsFolder =
-                  context.watch<SettingsCubit>().state.settings.defaultFolder;
-              final projectFolder =
-                  folder.isNotEmpty ? folder : settingsFolder;
+              final settingsFolder = context
+                  .watch<SettingsCubit>()
+                  .state
+                  .settings
+                  .defaultFolder;
+              final projectFolder = folder.isNotEmpty ? folder : settingsFolder;
               return RunSummaryCard(
                 state: runState,
                 onApply: () => context.read<RunCubit>().apply(),
                 onCancel: () => context.read<RunCubit>().cancel(),
+                onReviewResponse: runState.runId == null
+                    ? null
+                    : () async {
+                        final chat = context.read<ChatCubit>();
+                        final agents = context
+                            .read<SettingsCubit>()
+                            .state
+                            .settings
+                            .agents;
+                        final picked = await pickAgentSeat(
+                          context,
+                          title: 'Get reviewed',
+                          confirmLabel: 'Review',
+                          agents: agents,
+                          initial: chat.reviewerSelection ?? chat.proposerSelection,
+                        );
+                        if (picked == null || !context.mounted) return;
+                        await chat.reviewResponse(
+                          runState.runId!,
+                          reviewer: picked,
+                        );
+                      },
+                onCreateTickets: runState.runId == null
+                    ? null
+                    : () => context.read<ChatCubit>().createTickets(
+                        runState.runId!,
+                      ),
+                onExecuteTickets: () async {
+                  final chat = context.read<ChatCubit>();
+                  final agents = context
+                      .read<SettingsCubit>()
+                      .state
+                      .settings
+                      .agents;
+                  final picked = await pickExecuteSeats(
+                    context,
+                    agents: agents,
+                    executor: chat.proposerSelection,
+                    reviewer: chat.reviewerSelection ?? chat.proposerSelection,
+                  );
+                  if (picked == null || !context.mounted) return;
+                  await chat.executeTickets(
+                    executor: picked.$1,
+                    reviewer: picked.$2,
+                  );
+                },
                 onReviewChanges: runState.runId == null
                     ? null
                     : () => pushDiffInspector(
-                          context,
-                          runId: runState.runId!,
-                          folder: projectFolder,
-                        ),
+                        context,
+                        runId: runState.runId!,
+                        folder: projectFolder,
+                      ),
               );
             },
           ),
@@ -979,12 +1120,35 @@ class _CenterStage extends StatelessWidget {
                 onWorkflowChanged: chatCubit.setWorkflowId,
                 onRecipeChanged: chatCubit.setRecipeId,
                 onSend: chatCubit.send,
+                agents: settingsState.settings.agents,
+                proposer: chatCubit.proposerSelection,
+                reviewer: chatCubit.reviewerSelection,
+                onProposerChanged: chatCubit.setProposer,
+                onReviewerChanged: chatCubit.setReviewer,
+                clarifyFirst: settingsState.settings.clarifyFirst,
+                onClarifyChanged: (v) => context
+                    .read<SettingsCubit>()
+                    .patchPipeline(clarifyFirst: v),
+                onStop: runState.isActive || chat.sending
+                    ? () => context.read<RunCubit>().cancel()
+                    : null,
               );
             },
           ),
 
-          // Git branch bar (bottom of center stage)
-          const GitStatusBar(),
+          Builder(
+            builder: (context) {
+              final chatCubit = context.watch<ChatCubit>();
+              final runState = context.watch<RunCubit>().state;
+              final folder = chatCubit.state.folder.isNotEmpty
+                  ? chatCubit.state.folder
+                  : context.watch<SettingsCubit>().state.settings.defaultFolder;
+              return GitStatusBar(
+                safety: chatCubit.safetyLabel(runState),
+                path: folder,
+              );
+            },
+          ),
         ],
       ),
     );
@@ -1008,68 +1172,91 @@ class _RightRail extends StatelessWidget {
         child: BlocBuilder<RunCubit, RunUiState>(
           builder: (context, runState) {
             final folder = context.watch<ChatCubit>().state.folder;
-            final settingsFolder =
-                context.watch<SettingsCubit>().state.settings.defaultFolder;
-            final projectFolder =
-                folder.isNotEmpty ? folder : settingsFolder;
-            final canReview = runState.runId != null &&
+            final settingsFolder = context
+                .watch<SettingsCubit>()
+                .state
+                .settings
+                .defaultFolder;
+            final projectFolder = folder.isNotEmpty ? folder : settingsFolder;
+            final canReview =
+                runState.runId != null &&
                 (runState.changeCount > 0 || runState.canApply);
 
-            return Padding(
-              padding: const EdgeInsets.all(14),
+            return DefaultTabController(
+              length: 2,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'CHANGES',
-                    style: GoogleFonts.outfit(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.08,
-                      color: context.uni.muted,
+                  TabBar(
+                    labelColor: context.uni.text,
+                    unselectedLabelColor: context.uni.muted,
+                    indicatorColor: context.uni.accent,
+                    labelStyle: GoogleFonts.outfit(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    runState.changeCount == 0
-                        ? 'No patch yet — run Execute or a team recipe'
-                        : '${runState.changeCount} file(s) in patch bundle',
-                    style: GoogleFonts.outfit(
-                      fontSize: 13,
-                      color: context.uni.textSoft,
-                    ),
-                  ),
-                  if (canReview) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.tonalIcon(
-                        onPressed: () => pushDiffInspector(
-                          context,
-                          runId: runState.runId!,
-                          folder: projectFolder,
-                        ),
-                        icon: const Icon(Icons.difference_outlined, size: 16),
-                        label: const Text('Review changes'),
+                    tabs: [
+                      Tab(
+                        text: 'Changes ${runState.changeCount}',
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 20),
-                  Text(
-                    'STATUS',
-                    style: GoogleFonts.outfit(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.08,
-                      color: context.uni.muted,
-                    ),
+                      const Tab(text: 'Status'),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    runState.stageLabel ?? 'Ready',
-                    style: GoogleFonts.outfit(
-                      fontSize: 13,
-                      color: context.uni.textSoft,
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pending changes',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.uni.mutedStrong,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                runState.changeCount == 0
+                                    ? 'No patch yet — Ship carefully to produce isolated changes'
+                                    : '${runState.changeCount} file(s) in patch bundle',
+                                style: GoogleFonts.outfit(
+                                  fontSize: 13,
+                                  color: context.uni.textSoft,
+                                ),
+                              ),
+                              if (canReview) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton(
+                                    onPressed: () => pushDiffInspector(
+                                      context,
+                                      runId: runState.runId!,
+                                      folder: projectFolder,
+                                    ),
+                                    child: const Text('Open full diff'),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Text(
+                            runState.stageLabel ??
+                                'Status appears while a run is active',
+                            style: GoogleFonts.outfit(
+                              fontSize: 13,
+                              color: context.uni.textSoft,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -1086,19 +1273,13 @@ class _RightRail extends StatelessWidget {
 
 class _EmptyState extends StatefulWidget {
   const _EmptyState({
-    required this.workflows,
-    required this.onPickRecipe,
-    required this.onAsk,
-    required this.onPlan,
-    required this.onExecute,
+    required this.folder,
+    required this.onPick,
     required this.onFolderDropped,
   });
 
-  final List<WorkflowEntity> workflows;
-  final ValueChanged<String> onPickRecipe;
-  final VoidCallback onAsk;
-  final VoidCallback onPlan;
-  final VoidCallback onExecute;
+  final String folder;
+  final void Function(String recipeId, String suggestion) onPick;
   final ValueChanged<String> onFolderDropped;
 
   @override
@@ -1108,8 +1289,39 @@ class _EmptyState extends StatefulWidget {
 class _EmptyStateState extends State<_EmptyState> {
   bool _dragging = false;
 
+  String get _projectDisplay {
+    if (widget.folder.isEmpty) return 'No project selected';
+    final parts = widget.folder
+        .split(RegExp(r'[/\\]'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (parts.length <= 2) return parts.join('/');
+    return parts.sublist(parts.length - 2).join('/');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final uni = context.uni;
+    const cards = [
+      (
+        id: 'builtin.quick_qa',
+        icon: '💬',
+        title: 'Ask',
+        body:
+            'Understand architecture, trace call flows, or ask technical questions.',
+        suggestion:
+            'Explain how this project is structured and its main entrypoints.',
+      ),
+      (
+        id: 'builtin.plan_change',
+        icon: '📋',
+        title: 'Plan',
+        body:
+            'Write a human plan first. Create tickets and Execute when you are ready.',
+        suggestion: 'Make a plan for ',
+      ),
+    ];
+
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
@@ -1120,80 +1332,145 @@ class _EmptyStateState extends State<_EmptyState> {
       },
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
+          constraints: const BoxConstraints(maxWidth: 704),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: _dragging ? context.uni.accent : Colors.transparent,
+                  color: _dragging ? uni.accent : Colors.transparent,
                   width: 2,
                 ),
                 color: _dragging
-                    ? context.uni.accent.withValues(alpha: 0.06)
+                    ? uni.accent.withValues(alpha: 0.06)
                     : Colors.transparent,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: context.uni.panel,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: context.uni.border),
-                    ),
-                    child: const Text('✦', style: TextStyle(fontSize: 22)),
-                  ),
+                  const UniLogo(size: 52),
                   const SizedBox(height: 18),
-                  Text(
-                    'Start a chat',
-                    style: GoogleFonts.outfit(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: context.uni.text,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
                   Text(
                     _dragging
                         ? 'Drop a project folder here'
-                        : 'Auto routes for you. Or cast a team: Settings → Personas → Team recipes, then pick a recipe in the composer. Work stays isolated until Apply.\n\nDrop a folder here or use the project card to set the workspace.',
+                        : 'What would you like to build?',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.outfit(
+                      fontSize: 23,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                      color: uni.text,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Isolated ACP multi-agent workflow. Safe edits, concrete state review, journaled apply.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.outfit(
                       fontSize: 14,
-                      height: 1.45,
-                      color: context.uni.mutedStrong,
+                      height: 1.55,
+                      color: uni.muted,
                     ),
                   ),
-                  const SizedBox(height: 22),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: uni.panelSoft,
+                      borderRadius: BorderRadius.circular(UniPalette.radiusPill),
+                      border: Border.all(color: uni.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '●',
+                          style: TextStyle(fontSize: 8, color: uni.success),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _projectDisplay,
+                          style: GoogleFonts.ibmPlexMono(
+                            fontSize: 12,
+                            color: uni.textSoft,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 2.4,
                     children: [
-                      _SuggestionChip(
-                        label: 'Explain codebase',
-                        onTap: widget.onAsk,
-                      ),
-                      _SuggestionChip(
-                        label: 'Create a plan',
-                        onTap: widget.onPlan,
-                      ),
-                      _SuggestionChip(
-                        label: 'Execute next ticket',
-                        onTap: widget.onExecute,
-                      ),
-                      if (widget.workflows.isNotEmpty)
-                        _SuggestionChip(
-                          label: 'Team recipe: ${widget.workflows.first.name}',
-                          onTap: () =>
-                              widget.onPickRecipe(widget.workflows.first.id),
+                      for (final card in cards)
+                        Material(
+                          color: uni.panel,
+                          borderRadius: BorderRadius.circular(
+                            UniPalette.radiusLg,
+                          ),
+                          child: InkWell(
+                            onTap: () =>
+                                widget.onPick(card.id, card.suggestion),
+                            borderRadius: BorderRadius.circular(
+                              UniPalette.radiusLg,
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  UniPalette.radiusLg,
+                                ),
+                                border: Border.all(color: uni.border),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    card.icon,
+                                    style: const TextStyle(fontSize: 20),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          card.title,
+                                          style: GoogleFonts.outfit(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          card.body,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.outfit(
+                                            fontSize: 12,
+                                            height: 1.4,
+                                            color: uni.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                     ],
                   ),
@@ -1207,39 +1484,163 @@ class _EmptyStateState extends State<_EmptyState> {
   }
 }
 
-class _SuggestionChip extends StatelessWidget {
-  const _SuggestionChip({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: context.uni.panel,
-      borderRadius: BorderRadius.circular(UniPalette.radiusLg),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(UniPalette.radiusLg),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          constraints: const BoxConstraints(minWidth: 140),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(UniPalette.radiusLg),
-            border: Border.all(color: context.uni.border),
+List<_SeatOption> _seatOptions(List<AgentProfileEntity> agents) {
+  final out = <_SeatOption>[];
+  for (final agent in agents.where((agent) => agent.enabled)) {
+    final configured = agent.configDefaults['model']?.toString();
+    final models = [...agent.models];
+    if (configured != null &&
+        configured.isNotEmpty &&
+        !models.any((model) => model.id == configured)) {
+      models.insert(0, AgentModelChoiceEntity(id: configured, name: configured));
+    }
+    if (models.isEmpty) {
+      out.add(
+        _SeatOption(
+          selection: AgentSelectionEntity(
+            agentId: agent.id,
+            model: configured,
           ),
-          child: Text(
-            label,
-            style: GoogleFonts.outfit(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: context.uni.textSoft,
-            ),
-          ),
+          label: configured == null || configured.isEmpty
+              ? agent.name
+              : '${agent.name} · $configured',
         ),
-      ),
-    );
+      );
+      continue;
+    }
+    for (final model in models) {
+      out.add(
+        _SeatOption(
+          selection: AgentSelectionEntity(agentId: agent.id, model: model.id),
+          label: '${agent.name} · ${model.name.isEmpty ? model.id : model.name}',
+        ),
+      );
+    }
   }
+  return out;
+}
+
+class _SeatOption {
+  const _SeatOption({required this.selection, required this.label});
+  final AgentSelectionEntity selection;
+  final String label;
+  String get key => '${selection.agentId}\u0000${selection.model ?? ''}';
+}
+
+Future<AgentSelectionEntity?> pickAgentSeat(
+  BuildContext context, {
+  required String title,
+  required String confirmLabel,
+  required List<AgentProfileEntity> agents,
+  AgentSelectionEntity? initial,
+}) async {
+  final options = _seatOptions(agents);
+  if (options.isEmpty) return initial;
+  var current = options
+      .where(
+        (item) =>
+            item.selection.agentId == initial?.agentId &&
+            (initial?.model == null || item.selection.model == initial?.model),
+      )
+      .firstOrNull;
+  current ??= options.first;
+  return showDialog<AgentSelectionEntity>(
+    context: context,
+    builder: (context) {
+      return AlertDialog(
+        title: Text(title),
+        content: DropdownButtonFormField<String>(
+          initialValue: current!.key,
+          items: [
+            for (final option in options)
+              DropdownMenuItem(value: option.key, child: Text(option.label)),
+          ],
+          onChanged: (value) {
+            current = options.where((item) => item.key == value).firstOrNull;
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, current?.selection),
+            child: Text(confirmLabel),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+Future<(AgentSelectionEntity, AgentSelectionEntity)?> pickExecuteSeats(
+  BuildContext context, {
+  required List<AgentProfileEntity> agents,
+  required AgentSelectionEntity executor,
+  AgentSelectionEntity? reviewer,
+}) async {
+  final options = _seatOptions(agents);
+  if (options.isEmpty) return (executor, reviewer ?? executor);
+  var currentExecutor = options
+      .where((item) => item.selection.agentId == executor.agentId)
+      .firstOrNull;
+  currentExecutor ??= options.first;
+  var currentReviewer = options
+      .where((item) => item.selection.agentId == reviewer?.agentId)
+      .firstOrNull;
+  currentReviewer ??= options.first;
+  return showDialog<(AgentSelectionEntity, AgentSelectionEntity)>(
+    context: context,
+    builder: (context) {
+      return AlertDialog(
+        title: const Text('Execute ticket'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: currentExecutor!.key,
+              decoration: const InputDecoration(labelText: 'Executor'),
+              items: [
+                for (final option in options)
+                  DropdownMenuItem(value: option.key, child: Text(option.label)),
+              ],
+              onChanged: (value) {
+                currentExecutor =
+                    options.where((item) => item.key == value).firstOrNull;
+              },
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: currentReviewer!.key,
+              decoration: const InputDecoration(labelText: 'Concrete reviewer'),
+              items: [
+                for (final option in options)
+                  DropdownMenuItem(value: option.key, child: Text(option.label)),
+              ],
+              onChanged: (value) {
+                currentReviewer =
+                    options.where((item) => item.key == value).firstOrNull;
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, (
+              currentExecutor!.selection,
+              currentReviewer!.selection,
+            )),
+            child: const Text('Execute'),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// First directory path from a desktop drop (absolute).
@@ -1252,12 +1653,7 @@ Future<String?> firstDroppedDirectory(DropDoneDetails details) async {
   }
   for (final item in details.files) {
     final path = item.path.trim();
-    if (path.isEmpty) continue;
-    try {
-      if (await Directory(path).exists()) return path;
-    } catch (_) {
-      // ignore inaccessible paths
-    }
+    if (path.isNotEmpty) return path;
   }
   return null;
 }

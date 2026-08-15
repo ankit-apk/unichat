@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../domain/entities/conversation.dart';
+import '../../../domain/entities/agent_profile.dart';
 import '../../../domain/entities/safety_state.dart';
 import '../../../domain/entities/timeline_event.dart';
 import '../../../domain/entities/workflow.dart';
@@ -11,6 +12,9 @@ import '../../../domain/repositories/run_repository.dart';
 import '../../../domain/usecases/get_timeline.dart';
 import '../../../domain/usecases/recipe_cast_line.dart';
 import '../../../domain/usecases/start_run.dart';
+import '../../../domain/usecases/create_tickets_from_plan.dart';
+import '../../../domain/usecases/review_run_response.dart';
+import '../../../domain/usecases/list_runs.dart';
 import '../permission/permission_cubit.dart';
 import '../run/run_cubit.dart';
 import '../settings/settings_cubit.dart';
@@ -22,12 +26,14 @@ class ChatState extends Equatable {
     this.folder = '',
     this.messages = const [],
     this.composerText = '',
-    this.mode = ConversationMode.auto,
+    this.mode = ConversationMode.ask,
     this.workflowId,
-    this.recipeId = 'builtin.smart',
+    this.recipeId = 'builtin.quick_qa',
     this.loading = false,
     this.sending = false,
     this.error,
+    this.proposer,
+    this.reviewer,
   });
 
   final String? conversationId;
@@ -36,11 +42,14 @@ class ChatState extends Equatable {
   final String composerText;
   final ConversationMode mode;
   final String? workflowId;
+
   /// Workflow-first selection (builtin.* or custom recipe id).
   final String recipeId;
   final bool loading;
   final bool sending;
   final String? error;
+  final AgentSelectionEntity? proposer;
+  final AgentSelectionEntity? reviewer;
 
   ChatState copyWith({
     String? conversationId,
@@ -56,10 +65,14 @@ class ChatState extends Equatable {
     bool clearConversation = false,
     bool clearWorkflow = false,
     bool clearError = false,
+    AgentSelectionEntity? proposer,
+    AgentSelectionEntity? reviewer,
+    bool clearReviewer = false,
   }) {
     return ChatState(
-      conversationId:
-          clearConversation ? null : (conversationId ?? this.conversationId),
+      conversationId: clearConversation
+          ? null
+          : (conversationId ?? this.conversationId),
       folder: folder ?? this.folder,
       messages: messages ?? this.messages,
       composerText: composerText ?? this.composerText,
@@ -69,28 +82,35 @@ class ChatState extends Equatable {
       loading: loading ?? this.loading,
       sending: sending ?? this.sending,
       error: clearError ? null : (error ?? this.error),
+      proposer: proposer ?? this.proposer,
+      reviewer: clearReviewer ? null : (reviewer ?? this.reviewer),
     );
   }
 
   @override
   List<Object?> get props => [
-        conversationId,
-        folder,
-        messages,
-        composerText,
-        mode,
-        workflowId,
-        recipeId,
-        loading,
-        sending,
-        error,
-      ];
+    conversationId,
+    folder,
+    messages,
+    composerText,
+    mode,
+    workflowId,
+    recipeId,
+    loading,
+    sending,
+    error,
+    proposer,
+    reviewer,
+  ];
 }
 
 class ChatCubit extends Cubit<ChatState> {
   ChatCubit(
     this._getTimeline,
     this._startRun,
+    this._reviewRunResponse,
+    this._createTicketsFromPlan,
+    this._listRuns,
     this._runCubit,
     this._settingsCubit,
     this._permissionCubit,
@@ -99,6 +119,9 @@ class ChatCubit extends Cubit<ChatState> {
 
   final GetTimeline _getTimeline;
   final StartRun _startRun;
+  final ReviewRunResponse _reviewRunResponse;
+  final CreateTicketsFromPlan _createTicketsFromPlan;
+  final ListRuns _listRuns;
   final RunCubit _runCubit;
   final SettingsCubit _settingsCubit;
   final PermissionCubit _permissionCubit;
@@ -106,13 +129,65 @@ class ChatCubit extends Cubit<ChatState> {
 
   StreamSubscription? _runSub;
 
+  AgentSelectionEntity _defaultSeat(String agentId) {
+    AgentProfileEntity? profile;
+    for (final agent in _settingsCubit.state.settings.agents) {
+      if (agent.id == agentId && agent.enabled) {
+        profile = agent;
+        break;
+      }
+    }
+    final configured = profile?.configDefaults['model']?.toString();
+    final catalogDefault = profile?.defaultModel;
+    final models = profile?.models ?? const [];
+    String? model = configured;
+    if (model == null ||
+        model.isEmpty ||
+        (models.isNotEmpty && !models.any((m) => m.id == model))) {
+      model = catalogDefault ?? model;
+    } else if (catalogDefault != null &&
+        catalogDefault.isNotEmpty &&
+        models.any((m) => m.id == catalogDefault)) {
+      model = catalogDefault;
+    }
+    return AgentSelectionEntity(
+      agentId: profile?.id ?? agentId,
+      model: model,
+    );
+  }
+
+  AgentSelectionEntity _withModelDefault(AgentSelectionEntity selection) {
+    if (selection.model != null && selection.model!.isNotEmpty) {
+      return selection;
+    }
+    return _defaultSeat(selection.agentId);
+  }
+
+  AgentSelectionEntity get proposerSelection => _withModelDefault(
+    state.proposer ?? _defaultSeat(_settingsCubit.state.settings.editorAgentId),
+  );
+
+  AgentSelectionEntity? get _defaultReviewerSelection {
+    final settings = _settingsCubit.state.settings;
+    final configured = settings.reviewerAgentId;
+    if (configured != null) return _defaultSeat(configured);
+    for (final agent in settings.agents) {
+      if (agent.enabled) return _defaultSeat(agent.id);
+    }
+    return null;
+  }
+
+  AgentSelectionEntity? get reviewerSelection {
+    if (state.reviewer != null) return _withModelDefault(state.reviewer!);
+    return _defaultReviewerSelection;
+  }
+
   SafetyState safetyLabel(RunUiState runState) {
     if (runState.runId != null) return runState.safety;
     return switch (state.mode.canonical) {
       ConversationMode.ask ||
       ConversationMode.plan ||
-      ConversationMode.tickets =>
-        SafetyState.readOnly,
+      ConversationMode.tickets => SafetyState.readOnly,
       _ => SafetyState.ready,
     };
   }
@@ -140,17 +215,21 @@ class ChatCubit extends Cubit<ChatState> {
     _permissionCubit.stopPolling();
     _permissionCubit.clear();
     if (conversation == null) {
-      emit(const ChatState());
+      emit(
+        ChatState(
+          proposer: _defaultSeat(_settingsCubit.state.settings.editorAgentId),
+          reviewer: _defaultReviewerSelection,
+        ),
+      );
       _runCubit.reset();
       return;
     }
     final openedMode = conversation.mode.canonical;
+    _runCubit.reset();
     final openedRecipe = switch (openedMode) {
-      ConversationMode.ask => 'builtin.quick_qa',
       ConversationMode.plan => 'builtin.plan_change',
       ConversationMode.execute => 'builtin.ship_carefully',
-      ConversationMode.workflow => 'builtin.smart',
-      _ => 'builtin.smart',
+      _ => 'builtin.quick_qa',
     };
     emit(
       state.copyWith(
@@ -162,36 +241,36 @@ class ChatCubit extends Cubit<ChatState> {
         loading: true,
         clearError: true,
         clearWorkflow: true,
+        proposer:
+            conversation.proposer ??
+            _defaultSeat(_settingsCubit.state.settings.editorAgentId),
+        reviewer: conversation.reviewer ?? _defaultReviewerSelection,
       ),
     );
     final result = await _getTimeline(conversation.id);
-    result.fold(
-      (f) => emit(state.copyWith(loading: false, error: f.message)),
-      (events) {
-        final visible =
-            events.where(isChatTranscriptEvent).toList(growable: false);
-        emit(
-          state.copyWith(
-            messages: visible,
-            loading: false,
-            clearError: true,
-          ),
-        );
-      },
-    );
+    result.fold((f) => emit(state.copyWith(loading: false, error: f.message)), (
+      events,
+    ) {
+      final visible = events
+          .where(isChatTranscriptEvent)
+          .toList(growable: false);
+      emit(state.copyWith(messages: visible, loading: false, clearError: true));
+    });
+    final runs = await _listRuns(conversationId: conversation.id);
+    runs.fold((_) {}, (items) {
+      if (items.isNotEmpty) _runCubit.hydrate(items.first);
+    });
   }
 
-  void setComposerText(String text) =>
-      emit(state.copyWith(composerText: text));
+  void setComposerText(String text) => emit(state.copyWith(composerText: text));
 
   void setMode(ConversationMode mode) {
     final canonical = mode.canonical;
     final recipeId = switch (canonical) {
-      ConversationMode.ask => 'builtin.quick_qa',
       ConversationMode.plan => 'builtin.plan_change',
       ConversationMode.execute => 'builtin.ship_carefully',
-      ConversationMode.workflow => state.workflowId ?? 'builtin.smart',
-      _ => 'builtin.smart',
+      ConversationMode.workflow => state.workflowId ?? 'builtin.quick_qa',
+      _ => 'builtin.quick_qa',
     };
     emit(
       state.copyWith(
@@ -204,20 +283,13 @@ class ChatCubit extends Cubit<ChatState> {
 
   void setWorkflowId(String? id) {
     if (id == null || id.startsWith('builtin.')) {
-      final recipe = id ?? 'builtin.smart';
+      final recipe = id ?? 'builtin.quick_qa';
       final mode = switch (recipe) {
-        'builtin.quick_qa' => ConversationMode.ask,
         'builtin.plan_change' => ConversationMode.plan,
         'builtin.ship_carefully' => ConversationMode.execute,
-        _ => ConversationMode.auto,
+        _ => ConversationMode.ask,
       };
-      emit(
-        state.copyWith(
-          clearWorkflow: true,
-          mode: mode,
-          recipeId: recipe,
-        ),
-      );
+      emit(state.copyWith(clearWorkflow: true, mode: mode, recipeId: recipe));
     } else {
       emit(
         state.copyWith(
@@ -229,9 +301,16 @@ class ChatCubit extends Cubit<ChatState> {
     }
   }
 
-  void setRecipeId(String id) => setWorkflowId(id.startsWith('builtin.') ? id : id);
+  void setRecipeId(String id) =>
+      setWorkflowId(id.startsWith('builtin.') ? id : id);
 
   void setFolder(String folder) => emit(state.copyWith(folder: folder));
+
+  void setProposer(AgentSelectionEntity selection) =>
+      emit(state.copyWith(proposer: selection));
+
+  void setReviewer(AgentSelectionEntity selection) =>
+      emit(state.copyWith(reviewer: selection));
 
   Future<void> send() async {
     final text = state.composerText.trim();
@@ -242,9 +321,7 @@ class ChatCubit extends Cubit<ChatState> {
         : _settingsCubit.state.settings.defaultFolder;
     if (folder.isEmpty) {
       emit(
-        state.copyWith(
-          error: 'Set a project folder in Settings or New chat.',
-        ),
+        state.copyWith(error: 'Set a project folder in Settings or New chat.'),
       );
       return;
     }
@@ -281,9 +358,14 @@ class ChatCubit extends Cubit<ChatState> {
         folder: folder,
         prompt: text,
         conversationId: state.conversationId,
-        mode: state.mode,
-        recipeId: recipeId,
+        mode: state.mode == ConversationMode.plan
+            ? ConversationMode.plan
+            : ConversationMode.ask,
+        recipeId: customWorkflow,
         workflowId: customWorkflow,
+        proposer: proposerSelection,
+        reviewer: reviewerSelection,
+        clarifyFirst: _settingsCubit.state.settings.clarifyFirst,
       ),
     );
 
@@ -323,13 +405,10 @@ class ChatCubit extends Cubit<ChatState> {
           }
         }
 
-        if (event.conversationId.isNotEmpty &&
-            state.conversationId == null) {
+        if (event.conversationId.isNotEmpty && state.conversationId == null) {
           emit(state.copyWith(conversationId: event.conversationId));
           // Re-scope permission poll once conversation id is known.
-          _permissionCubit.startPolling(
-            conversationId: event.conversationId,
-          );
+          _permissionCubit.startPolling(conversationId: event.conversationId);
         }
       },
       onError: (Object e) {
@@ -344,12 +423,186 @@ class ChatCubit extends Cubit<ChatState> {
         if (cid == null || cid.isEmpty) return;
         final result = await _getTimeline(cid);
         result.fold((_) {}, (events) {
-          final visible =
-              events.where(isChatTranscriptEvent).toList(growable: false);
+          final visible = events
+              .where(isChatTranscriptEvent)
+              .toList(growable: false);
           if (visible.isNotEmpty) {
             emit(state.copyWith(messages: visible, sending: false));
           }
         });
+      },
+      cancelOnError: false,
+    );
+  }
+
+  Future<void> reviewResponse(
+    String runId, {
+    AgentSelectionEntity? reviewer,
+  }) async {
+    if (state.sending) return;
+    final selected = reviewer ?? reviewerSelection;
+    if (selected == null) {
+      emit(state.copyWith(error: 'Choose a reviewer model first.'));
+      return;
+    }
+    emit(state.copyWith(sending: true, clearError: true, reviewer: selected));
+    await _runSub?.cancel();
+    _permissionCubit.startPolling(conversationId: state.conversationId);
+    _runSub = _reviewRunResponse(runId, reviewer: selected).listen(
+      (event) {
+        if (event.kind.toLowerCase() == 'error' ||
+            event.kind.toLowerCase() == 'failed') {
+          _runCubit.markResponseReviewFailed(event.summary);
+          emit(state.copyWith(sending: false, error: event.summary));
+          return;
+        }
+        _runCubit.ingestEvent(event);
+        if (isChatTranscriptEvent(event)) {
+          final already = state.messages.any(
+            (message) => message.id == event.id,
+          );
+          if (!already) {
+            emit(state.copyWith(messages: [...state.messages, event]));
+          }
+        }
+      },
+      onError: (Object error) {
+        _permissionCubit.stopPolling();
+        _runCubit.markResponseReviewFailed(error.toString());
+        emit(state.copyWith(sending: false, error: error.toString()));
+      },
+      onDone: () async {
+        _permissionCubit.stopPolling();
+        emit(state.copyWith(sending: false));
+        final conversationId = state.conversationId;
+        if (conversationId == null || conversationId.isEmpty) return;
+        final result = await _getTimeline(conversationId);
+        result.fold((_) {}, (events) {
+          emit(
+            state.copyWith(
+              messages: events
+                  .where(isChatTranscriptEvent)
+                  .toList(growable: false),
+              sending: false,
+            ),
+          );
+        });
+      },
+      cancelOnError: false,
+    );
+  }
+
+  Future<void> createTickets(String runId) async {
+    if (state.sending) return;
+    emit(state.copyWith(sending: true, clearError: true));
+    await _runSub?.cancel();
+    _permissionCubit.startPolling(conversationId: state.conversationId);
+    _runSub = _createTicketsFromPlan(runId, proposer: proposerSelection).listen(
+      (event) {
+        if (event.kind.toLowerCase() == 'error' ||
+            event.kind.toLowerCase() == 'failed') {
+          emit(state.copyWith(sending: false, error: event.summary));
+          return;
+        }
+        _runCubit.ingestEvent(event);
+        if (isChatTranscriptEvent(event)) {
+          final already = state.messages.any(
+            (message) => message.id == event.id,
+          );
+          if (!already) {
+            emit(state.copyWith(messages: [...state.messages, event]));
+          }
+        }
+      },
+      onError: (Object error) {
+        _permissionCubit.stopPolling();
+        emit(state.copyWith(sending: false, error: error.toString()));
+      },
+      onDone: () async {
+        _permissionCubit.stopPolling();
+        emit(state.copyWith(sending: false));
+        final conversationId = state.conversationId;
+        if (conversationId == null || conversationId.isEmpty) return;
+        final result = await _getTimeline(conversationId);
+        result.fold((_) {}, (events) {
+          emit(
+            state.copyWith(
+              messages: events
+                  .where(isChatTranscriptEvent)
+                  .toList(growable: false),
+              sending: false,
+            ),
+          );
+        });
+      },
+      cancelOnError: false,
+    );
+  }
+
+  Future<void> executeTickets({
+    required AgentSelectionEntity executor,
+    required AgentSelectionEntity reviewer,
+    String? ticketId,
+  }) async {
+    if (state.sending) return;
+    final folder = state.folder.isNotEmpty
+        ? state.folder
+        : _settingsCubit.state.settings.defaultFolder;
+    if (folder.isEmpty) {
+      emit(state.copyWith(error: 'Set a project folder first.'));
+      return;
+    }
+    emit(
+      state.copyWith(
+        sending: true,
+        folder: folder,
+        clearError: true,
+        proposer: executor,
+        reviewer: reviewer,
+      ),
+    );
+    await _runSub?.cancel();
+    _permissionCubit.startPolling(conversationId: state.conversationId);
+    _runCubit.reset();
+    _runSub = _startRun(
+      StartRunParams(
+        folder: folder,
+        prompt: ticketId == null
+            ? 'Execute the next queued ticket from the board.'
+            : 'Execute ticket $ticketId',
+        conversationId: state.conversationId,
+        mode: ConversationMode.execute,
+        ticketId: ticketId,
+        proposer: executor,
+        reviewer: reviewer,
+      ),
+    ).listen(
+      (event) {
+        if (event.runId != null && _runCubit.state.runId == null) {
+          _runCubit.bindRun(
+            runId: event.runId!,
+            conversationId: event.conversationId.isNotEmpty
+                ? event.conversationId
+                : state.conversationId,
+          );
+        }
+        _runCubit.ingestEvent(event);
+        if (isChatTranscriptEvent(event)) {
+          final already = state.messages.any(
+            (message) => message.id == event.id,
+          );
+          if (!already) {
+            emit(state.copyWith(messages: [...state.messages, event]));
+          }
+        }
+      },
+      onError: (Object error) {
+        _permissionCubit.stopPolling();
+        emit(state.copyWith(sending: false, error: error.toString()));
+      },
+      onDone: () async {
+        _permissionCubit.stopPolling();
+        emit(state.copyWith(sending: false));
       },
       cancelOnError: false,
     );

@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-10** (D035 workflow-first facade + Agent Operating Envelope; fail-closed review JSON)
+Last updated: **2026-08-15** (D038 Ask/Plan composer; review and tickets are post-response actions)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 
@@ -10,7 +10,7 @@ This file is for humans and agents to recover context without re-deriving the de
 
 | Field | Value |
 |-------|--------|
-| Purpose | Global multi-agent chat (Grok + Codex + ACP extensibility) |
+| Purpose | Global multi-agent chat with conversation-selected ACP proposer/reviewer models |
 | Design status | **Closed / implementation-ready** |
 | Code status | **Implemented** under `src/` — TypeScript CLI + API + UI |
 | Scaffolding | Phases **0–9** core landed; phase 10 (registry / parallel isolations) open |
@@ -54,6 +54,10 @@ Codex ACP: pinned package entry from `node_modules`.
 - **Evidence / run report** (`run-report.json`, `GET /api/runs/:id/report`)
 - **Workflow final path uses stock-style gates** (+ isolation tests when configured)
 - **Team Recipe safety (D034):** file-changing workflows require concrete review after the final writer; multi-review blockers aggregate and survive pause/resume; final stable-tree verification is mandatory
+- **Configurable chat seats (D037):** any enabled agent/model can propose or review; selections persist per conversation and exact run
+- **Post-response review:** Ask/Plan/Tickets finish with the proposer, then offer Get reviewed (reviewer picked at confirm; later reviews reuse last reviewer)
+- **D038 product cut:** composer is Ask | Plan + one model; Create tickets is a separate plan action; Execute still requires concrete file review; Personas/Team recipes hidden in first-party UI; Round table remains a side door
+- **Sticky model sessions:** per-conversation proposer/reviewer bindings preserve ACP context/cache across turns and restart replay without crossing RO/RW boundaries
 - **Mission stage labels** + continue-workflow resume from checkpoint
 - **Reliability pack** (`npm run reliability` / included in `npm run smoke`)
 - Loopback bind, API token auth, OS sandbox
@@ -61,11 +65,15 @@ Codex ACP: pinned package entry from `node_modules`.
 
 **Open / next:**
 
-- Operator live smoke green when agents installed (`probe` / `chat`)
+- No-prompt local capability handshake is green for installed Grok + Codex (ACP v1; both advertise `loadSession`); authenticated prompt/edit/review smoke remains open
 - Harden sandbox further; optional three-way merge
 - Phase 10: broader registry / parallel runs (**separate isolations only**)
 - Full unified ControlPlan executor (vocabulary landed; stock + workflow still separate entrypoints)
-- D035 follow-up: live-read-only Q&A seat, sticky envelope receipts, conversation memory store, round-table multi-group (design later)
+- Product onboarding/health preflight for installed agents, auth, model catalog, sandbox, and test command
+- Reviewer → proposer revision action after an on-demand prose review
+- Cache/token/cost telemetry and long-conversation compaction without resetting ACP sessions
+- D035 follow-up: sticky envelope receipts and conversation memory store
+- **D036 Round table** (setup v0): configure 2×2 cast before start; honest 4-seat execution; draft-only same-project export; open chat after export
 - 1.0: freeze safety contracts + months of eval
 
 Strategy detail: [STRATEGY.md](STRATEGY.md). Pipeline checkpoints: [PIPELINE_STRATEGY.md](PIPELINE_STRATEGY.md). Stabilization: [STABILIZATION.md](STABILIZATION.md).
@@ -83,6 +91,8 @@ Full rejections and rationales: **[DECISIONS.md](DECISIONS.md)**. Narrative summ
 5. **Phased plan 0–10** — [AGENTIC_PLAN.md](AGENTIC_PLAN.md); full build of 0–9.
 6. **Stabilization + chat-first UX** — modes, outcomes, auth, sandbox, recovery, retention, UI contract (D031).
 7. **Production strategy 0.2** — control-plane wedge vs Super parallel cockpit; freeze persona chrome / auto-apply default / fancy graphs until reliability; synthesis + evidence + stock gates on workflow.
+8. **Configurable model seats (D037)** — conversation-level proposer/reviewer selection, explicit post-response review for prose, and access-safe sticky ACP session variants.
+9. **Ask/Plan product cut (D038)** — composer is Ask | Plan + one model; Create tickets and Get reviewed are post-response; Execute still requires concrete file review.
 
 ---
 

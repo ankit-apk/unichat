@@ -37,6 +37,11 @@ export async function runRetention(
   };
   const cutoff = Date.now() - maxAge;
   const runsDir = path.join(opts.dataRoot, "runs");
+  const protectedEpochDirs = new Set(
+    opts.store
+      .listConversationEpochs()
+      .map((epoch) => path.resolve(epoch.workDir)),
+  );
 
   if (existsSync(runsDir)) {
     try {
@@ -46,6 +51,9 @@ export async function runRetention(
         try {
           const st = await stat(full);
           if (!st.isDirectory()) continue;
+          // Sticky ACP sessions depend on a stable conversation isolation cwd.
+          // Never age out the run directory that owns a live epoch.
+          if (protectedEpochDirs.has(path.resolve(full))) continue;
           if (st.mtimeMs > cutoff) continue;
           // Only remove if run is terminal or unknown
           const run = opts.store.getRun(name);
