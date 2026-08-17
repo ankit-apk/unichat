@@ -2,21 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+	  UniChat is a local ACP control plane: it must spawn Node, grok/codex CLIs,
+	  and read arbitrary project folders. App Sandbox blocks that, so it is off.
+	-->
 	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<false/>
 	<key>com.apple.security.network.client</key>
 	<true/>
-	<!-- Allow embedded UniChat server to listen (parity with DebugProfile). -->
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<!-- User-selected folders via file_picker / drag-drop (Phase A project UX). -->
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
-	<!--
-	  Same as DebugProfile: enable keychain-access-groups only when signed with a
-	  development/distribution certificate. Until then SecureTokenStore prefs fallback.
-	-->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
 </dict>
 </plist>
-
-

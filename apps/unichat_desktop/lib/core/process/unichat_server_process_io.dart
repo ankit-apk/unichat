@@ -161,16 +161,19 @@ class UnichatServerProcess {
 
     _appendLog('Starting: $executable ${args.join(' ')} (cwd=$root)\n');
 
+    final env = <String, String>{
+      ...Platform.environment,
+      'PATH': _desktopPath(),
+      if (Platform.environment['UNICHAT_ALLOW_INSECURE'] == null)
+        'UNICHAT_ALLOW_INSECURE': '0',
+    };
+
     _process = await Process.start(
       executable,
       args,
       workingDirectory: root,
-      environment: {
-        ...Platform.environment,
-        // Desktop embeds the API; loopback-only is fine.
-        if (Platform.environment['UNICHAT_ALLOW_INSECURE'] == null)
-          'UNICHAT_ALLOW_INSECURE': '0',
-      },
+      environment: env,
+      includeParentEnvironment: true,
       mode: ProcessStartMode.normal,
       runInShell: Platform.isWindows,
     );
@@ -252,11 +255,16 @@ class UnichatServerProcess {
   }
 
   Future<String?> _resolveExecutable(String name) async {
+    for (final dir in _desktopBinDirs()) {
+      final candidate = p.join(dir, name);
+      if (await File(candidate).exists()) return candidate;
+    }
     try {
       final result = await Process.run(
         Platform.isWindows ? 'where' : 'which',
         [name],
         runInShell: Platform.isWindows,
+        environment: {...Platform.environment, 'PATH': _desktopPath()},
       );
       if (result.exitCode != 0) return null;
       final out = (result.stdout as String).trim();
@@ -265,6 +273,25 @@ class UnichatServerProcess {
     } catch (_) {
       return null;
     }
+  }
+
+  static List<String> _desktopBinDirs() {
+    final home = Platform.environment['HOME'] ?? '';
+    return [
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/opt/homebrew/opt/node/bin',
+      if (home.isNotEmpty) p.join(home, '.grok', 'bin'),
+      if (home.isNotEmpty) p.join(home, '.local', 'bin'),
+      '/usr/bin',
+    ];
+  }
+
+  static String _desktopPath() {
+    final sep = Platform.isWindows ? ';' : ':';
+    final extra = _desktopBinDirs().join(sep);
+    final current = Platform.environment['PATH'] ?? '';
+    return current.isEmpty ? extra : '$extra$sep$current';
   }
 
   void _appendLog(String chunk) {

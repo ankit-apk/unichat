@@ -1505,16 +1505,6 @@ export async function startServer(opts: {
     });
   }
 
-  try {
-    console.log("Refreshing agent model catalogs…");
-    await refreshStoredAgentCatalogs(opts.dataRoot);
-  } catch (e) {
-    console.warn(
-      "Catalog refresh skipped:",
-      e instanceof Error ? e.message : e,
-    );
-  }
-
   await new Promise<void>((resolve) => {
     // Loopback only — never bind all interfaces (stateful local agent control plane)
     app.listen(opts.port, "127.0.0.1", () => {
@@ -1531,6 +1521,15 @@ export async function startServer(opts: {
       resolve();
     });
   });
+
+  void refreshStoredAgentCatalogs(opts.dataRoot).then(
+    () => console.log("Agent model catalogs refreshed"),
+    (e) =>
+      console.warn(
+        "Catalog refresh skipped:",
+        e instanceof Error ? e.message : e,
+      ),
+  );
 }
 
 function applyFetchedCatalog(
