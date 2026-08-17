@@ -2,7 +2,7 @@
 
 Captured product ideas — not scheduled. When picking one up, turn it into a short decision/spec before coding.
 
-**Status (2026-08-12):** Items **1–15** largely shipped. D037 adds conversation-level proposer/reviewer model selection, sticky model/access session variants, and explicit post-response review. See [PRODUCT_IMPROVEMENTS.md](PRODUCT_IMPROVEMENTS.md) for the prioritized next roadmap; this file remains the historical idea ledger.
+**Status (2026-08-17):** Items **1–15** largely shipped. **#16** (structured agent clarification + quote-back + main/side thread) is open. D037 adds conversation-level proposer/reviewer model selection, sticky model/access session variants, and explicit post-response review. See [PRODUCT_IMPROVEMENTS.md](PRODUCT_IMPROVEMENTS.md) for the prioritized next roadmap; this file remains the historical idea ledger.
 
 ---
 
@@ -102,6 +102,7 @@ Flow:
 | 13 | Notification tones | **Done** — soft WebAudio cues + toggle |
 | 14 | Git branch: show, create, switch, sync | **Done** — branch chip + `/api/git/*` |
 | 15 | Personas + custom multi-agent workflows | **Done** — Settings Personas/Workflows + composer picker + `executeWorkflowRun` |
+| 16 | Tagged clarification UI + quote-back + thread routing | **Open** — unique tags → input boxes; select reply lines; send to main or side thread |
 
 ---
 
@@ -319,3 +320,28 @@ Flow:
 ---
 
 **Updated:** 2026-08-06 — added #15 Personas + custom multi-agent workflows.
+
+---
+
+## 16. Structured clarification: tagged prompts, quote-back, main vs side thread
+
+**Problem:** When Grok (or another ACP agent) needs clarification, it currently dumps questions into ordinary chat text. UniChat does not recognize them as a first-class ask-back, so the user has no dedicated answer fields, no way to attach selected lines from the agent’s reply, and no choice of whether answers stay on the main conversation or go to a side thread.
+
+**Want**
+
+- When the agent needs clarification, it emits a **unique tag** (stable, machine-readable; not free-form prose alone) that UniChat’s UI understands.
+- The UI renders that tag as **input controls** — one box (or a small set of boxes) for the user to answer, not another undifferentiated chat bubble.
+- From the agent’s reply, the user can **select any line or multiple lines** and send those excerpts back **with** their questions/answers (quote-back / cite the unclear bits).
+- When submitting, offer **where to send**:
+  - **Main thread** — answers join the primary conversation turn
+  - **Side thread** — a parallel clarification thread that does not clutter the main transcript until (optionally) merged or summarized back
+- Tags must be unique per clarification round so multiple outstanding asks do not collide.
+- Works for Grok first; same protocol should apply to other ACP proposers later.
+
+**Out of scope until specified:** inventing a new ACP method; changing isolation/apply; auto-answering on behalf of the user.
+
+**Success:** user sees a clarification form instead of guessing how to reply; they can quote exact lines and choose main vs side thread.
+
+**Related:** #9 requirement clarity (“Clarify first”) is a pre-run toggle; this is in-turn, agent-initiated, UI-protocol clarification.
+
+**Captured:** 2026-08-17.
