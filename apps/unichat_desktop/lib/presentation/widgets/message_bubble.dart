@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
 import 'package:flutter_highlight/themes/github.dart';
@@ -8,7 +9,10 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/plan.dart';
 import '../../domain/entities/timeline_event.dart';
+import '../bloc/tickets/tickets_cubit.dart';
+import 'ticket_ops_view.dart';
 
 /// Chat bubble aligned with web transcript (user right / agent left).
 ///
@@ -141,6 +145,20 @@ class _AgentMarkdownBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    List<PlanTicketEntity> boardTickets = const [];
+    try {
+      boardTickets =
+          context.watch<TicketsCubit>().state.plan?.tickets ?? const [];
+    } catch (_) {}
+    final wholeTickets = ParsedTicketItem.tryParse(text);
+    if (wholeTickets != null && wholeTickets.isNotEmpty) {
+      return TicketOpsView(
+        tickets: wholeTickets,
+        rawJson: text,
+        boardTickets: boardTickets,
+      );
+    }
+
     final uni = context.uni;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bodyStyle = GoogleFonts.outfit(
@@ -213,7 +231,10 @@ class _AgentMarkdownBody extends StatelessWidget {
         ),
       ),
       builders: <String, MarkdownElementBuilder>{
-        'code': _CodeHighlightBuilder(isDark: isDark),
+        'code': _CodeHighlightBuilder(
+          isDark: isDark,
+          boardTickets: boardTickets,
+        ),
       },
       onTapLink: (linkText, href, title) => _openExternalLink(href),
     );
@@ -231,11 +252,12 @@ Future<void> _openExternalLink(String? href) async {
   }
 }
 
-/// Renders inline `code` and fenced ``` blocks with [HighlightView].
+/// Renders inline `code` and fenced ``` blocks with [HighlightView] or [TicketOpsView].
 class _CodeHighlightBuilder extends MarkdownElementBuilder {
-  _CodeHighlightBuilder({required this.isDark});
+  _CodeHighlightBuilder({required this.isDark, this.boardTickets = const []});
 
   final bool isDark;
+  final List<PlanTicketEntity> boardTickets;
 
   static const _languageAliases = <String, String>{
     'js': 'javascript',
@@ -273,6 +295,17 @@ class _CodeHighlightBuilder extends MarkdownElementBuilder {
     final language = _languageOf(element);
     final isBlock =
         language != null || source.contains('\n') || source.contains('\r');
+
+    if (isBlock) {
+      final parsedTickets = ParsedTicketItem.tryParse(source);
+      if (parsedTickets != null && parsedTickets.isNotEmpty) {
+        return TicketOpsView(
+          tickets: parsedTickets,
+          rawJson: source,
+          boardTickets: boardTickets,
+        );
+      }
+    }
 
     if (!isBlock) {
       final uni = context.uni;

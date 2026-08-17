@@ -3,9 +3,7 @@ import 'json_helpers.dart';
 
 /// JSON DTO for conversation plan board.
 class PlanModel {
-  PlanModel({
-    required this.json,
-  });
+  PlanModel({required this.json});
 
   final Map<String, dynamic> json;
 
@@ -21,12 +19,13 @@ class PlanModel {
         PlanTicketEntity(
           id: t['id']?.toString() ?? '',
           title: t['title']?.toString() ?? '',
-          description: t['description']?.toString() ?? '',
+          description:
+              t['description']?.toString() ?? t['detail']?.toString() ?? '',
           status: TicketStatusX.parse(t['status']?.toString()),
           owner: t['owner']?.toString(),
           activity: t['activity']?.toString(),
           runId: t['runId']?.toString(),
-          dependsOn: asStringList(t['dependsOn']),
+          dependsOn: asStringList(t['dependsOn'] ?? t['depends_on']),
           yields: t['yields']?.toString(),
           execution: t['execution'] is Map
               ? Map<String, dynamic>.from(t['execution'] as Map)
@@ -46,8 +45,9 @@ class PlanModel {
       updatedAt: parseDateTime(json['updatedAt']),
       activeTicketId: json['activeTicketId']?.toString(),
       reviewNotes: json['reviewNotes']?.toString(),
-      approvalStatus:
-          PlanApprovalStatusX.parse(json['approvalStatus']?.toString()),
+      approvalStatus: PlanApprovalStatusX.parse(
+        json['approvalStatus']?.toString(),
+      ),
       approvedAt: parseDateTimeOrNull(json['approvedAt']),
     );
   }

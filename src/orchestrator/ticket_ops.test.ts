@@ -12,6 +12,32 @@ import {
 } from "./modes.js";
 
 describe("ticket_ops", () => {
+  it("treats op create as upsert and keeps nested description", () => {
+    const text = `\`\`\`json
+{"ticket_ops":[
+  {"op":"create","ticket":{"id":"T-1","title":"Draft taxonomy","description":"Define media/OTT domain terms","status":"queued","depends_on":[],"yields":"taxonomy.md"}}
+]}
+\`\`\``;
+    const { ops } = extractTicketOps(text);
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({
+      op: "upsert",
+      ticket: {
+        id: "T-1",
+        title: "Draft taxonomy",
+        description: "Define media/OTT domain terms",
+        yields: "taxonomy.md",
+      },
+    });
+    const applied = applyTicketOps(null, text, "plan_draft");
+    expect(applied.applied).toBe(1);
+    expect(applied.plan.tickets[0]).toMatchObject({
+      id: "T-1",
+      description: "Define media/OTT domain terms",
+      yields: "taxonomy.md",
+    });
+  });
+
   it("extracts ticket_ops from fenced JSON", () => {
     const text = `Done
 \`\`\`json

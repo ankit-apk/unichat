@@ -63,19 +63,25 @@ function normalizeOp(raw: unknown): TicketOp | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
   const op = String(o.op ?? o.action ?? "").toLowerCase();
-  if (op === "upsert" || op === "update" || op === "add") {
+  if (op === "upsert" || op === "update" || op === "add" || op === "create") {
     const ticket = (o.ticket ?? o) as Record<string, unknown>;
+    const description = ticket.description ?? ticket.detail ?? ticket.acceptance;
+    const executionRaw =
+      ticket.execution ?? ticket.execution_spec ?? ticket.executionSpec;
     return {
       op: "upsert",
       ticket: {
         id: ticket.id != null ? String(ticket.id) : undefined,
         title: ticket.title != null ? String(ticket.title) : undefined,
-        description:
-          ticket.description != null ? String(ticket.description) : undefined,
+        description: description != null ? String(description) : undefined,
         status: normalizeStatus(ticket.status),
         dependsOn: asStringArray(ticket.depends_on ?? ticket.dependsOn),
         yields: ticket.yields != null ? String(ticket.yields) : undefined,
         activity: ticket.activity != null ? String(ticket.activity) : undefined,
+        execution:
+          executionRaw && typeof executionRaw === "object"
+            ? (executionRaw as PlanTicket["execution"])
+            : undefined,
       },
     };
   }
@@ -235,26 +241,28 @@ function applyOneOp(
       op.ticket.id ||
       `t${plan.tickets.length + 1}_${Math.random().toString(36).slice(2, 6)}`;
     const idx = plan.tickets.findIndex((t) => t.id === id);
+    const prev = idx >= 0 ? plan.tickets[idx] : undefined;
     const next: PlanTicket = {
       id,
       title: (op.ticket.title || `Ticket ${id}`).slice(0, 120),
-      description: op.ticket.description ?? "",
+      description: op.ticket.description ?? prev?.description ?? "",
       status: op.ticket.status ?? "queued",
-      dependsOn: op.ticket.dependsOn,
-      yields: op.ticket.yields,
-      activity: op.ticket.activity,
-      runId: idx >= 0 ? plan.tickets[idx]!.runId : undefined,
-      owner: idx >= 0 ? plan.tickets[idx]!.owner : undefined,
+      dependsOn: op.ticket.dependsOn ?? prev?.dependsOn,
+      yields: op.ticket.yields ?? prev?.yields,
+      activity: op.ticket.activity ?? prev?.activity,
+      runId: prev?.runId,
+      owner: prev?.owner,
+      execution: op.ticket.execution ?? prev?.execution,
     };
     if (idx >= 0) {
-      const prev = plan.tickets[idx]!;
       plan.tickets[idx] = {
-        ...prev,
+        ...prev!,
         ...next,
-        runId: prev.runId,
+        runId: prev!.runId,
+        execution: next.execution ?? prev!.execution,
         status:
-          prev.status === "done" || prev.status === "in_progress"
-            ? prev.status
+          prev!.status === "done" || prev!.status === "in_progress"
+            ? prev!.status
             : next.status,
       };
     } else {

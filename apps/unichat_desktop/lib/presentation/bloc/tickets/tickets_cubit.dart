@@ -72,14 +72,14 @@ class TicketsUiState extends Equatable {
 
   @override
   List<Object?> get props => [
-        conversationId,
-        folder,
-        plan,
-        loading,
-        approving,
-        executing,
-        error,
-      ];
+    conversationId,
+    folder,
+    plan,
+    loading,
+    approving,
+    executing,
+    error,
+  ];
 }
 
 class TicketsCubit extends Cubit<TicketsUiState> {
@@ -168,13 +168,8 @@ class TicketsCubit extends Cubit<TicketsUiState> {
     );
     result.fold(
       (f) => emit(state.copyWith(approving: false, error: f.message)),
-      (plan) => emit(
-        state.copyWith(
-          approving: false,
-          plan: plan,
-          clearError: true,
-        ),
-      ),
+      (plan) =>
+          emit(state.copyWith(approving: false, plan: plan, clearError: true)),
     );
   }
 
@@ -264,11 +259,22 @@ class TicketsCubit extends Cubit<TicketsUiState> {
             PlanTicketEntity(
               id: m['id']?.toString() ?? '',
               title: m['title']?.toString() ?? '',
-              description: m['description']?.toString() ?? '',
+              description:
+                  m['description']?.toString() ?? m['detail']?.toString() ?? '',
               status: TicketStatusX.parse(m['status']?.toString()),
               owner: m['owner']?.toString(),
               activity: m['activity']?.toString(),
               runId: m['runId']?.toString(),
+              dependsOn: [
+                if (m['dependsOn'] is List)
+                  for (final d in m['dependsOn'] as List) d.toString(),
+                if (m['depends_on'] is List)
+                  for (final d in m['depends_on'] as List) d.toString(),
+              ],
+              yields: m['yields']?.toString(),
+              execution: m['execution'] is Map
+                  ? Map<String, dynamic>.from(m['execution'] as Map)
+                  : null,
             ),
           );
         }
@@ -280,15 +286,18 @@ class TicketsCubit extends Cubit<TicketsUiState> {
         risks: state.plan?.risks ?? const [],
         steps: state.plan?.steps ?? const [],
         openQuestions: state.plan?.openQuestions ?? const [],
-        tickets: tickets.isNotEmpty ? tickets : (state.plan?.tickets ?? const []),
-        rawText: map['rawText']?.toString() ??
+        tickets: tickets.isNotEmpty
+            ? tickets
+            : (state.plan?.tickets ?? const []),
+        rawText:
+            map['rawText']?.toString() ??
             map['summary']?.toString() ??
             state.plan?.rawText ??
             '',
         createdAt: state.plan?.createdAt ?? now,
         updatedAt: now,
-        activeTicketId: map['activeTicketId']?.toString() ??
-            state.plan?.activeTicketId,
+        activeTicketId:
+            map['activeTicketId']?.toString() ?? state.plan?.activeTicketId,
         reviewNotes: map['reviewNotes']?.toString() ?? state.plan?.reviewNotes,
         approvalStatus: PlanApprovalStatusX.parse(
           map['approvalStatus']?.toString() ??

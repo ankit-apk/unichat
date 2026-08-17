@@ -232,12 +232,149 @@ function normalizeMarkdownSource(src) {
   return t;
 }
 
+function tryRenderTicketOps(rawCode) {
+  try {
+    const trimmed = rawCode.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
+    const data = JSON.parse(trimmed);
+    let list = [];
+    if (data && Array.isArray(data.ticket_ops)) {
+      list = data.ticket_ops.map((op, idx) => {
+        const ticket = op.ticket || op;
+        return {
+          id: String(ticket.id || op.id || `T-${idx + 1}`),
+          title: String(ticket.title || op.title || "Ticket"),
+          description: String(ticket.description || op.description || ""),
+          status: String(ticket.status || op.status || "queued"),
+          op: String(op.op || "upsert"),
+          dependsOn: Array.isArray(ticket.depends_on || ticket.dependsOn) ? (ticket.depends_on || ticket.dependsOn).map(String) : [],
+          yields: ticket.yields ? String(ticket.yields) : "",
+          activity: ticket.activity ? String(ticket.activity) : "",
+        };
+      });
+    } else if (data && Array.isArray(data.tickets)) {
+      list = data.tickets.map((t, idx) => ({
+        id: String(t.id || `T-${idx + 1}`),
+        title: String(t.title || "Ticket"),
+        description: String(t.description || ""),
+        status: String(t.status || "queued"),
+        op: "upsert",
+        dependsOn: Array.isArray(t.depends_on || t.dependsOn) ? (t.depends_on || t.dependsOn).map(String) : [],
+        yields: t.yields ? String(t.yields) : "",
+        activity: t.activity ? String(t.activity) : "",
+      }));
+    }
+    if (!list.length) return null;
+
+    const cardsHtml = list.map((t) => `
+      <div class="ticket-op-card" onclick="openTicketDetailModal(this)" data-ticket="${escapeHtml(JSON.stringify(t))}">
+        <div class="ticket-op-head">
+          <span class="ticket-op-id">${escapeHtml(t.id)}</span>
+          ${t.op !== 'upsert' ? `<span class="ticket-op-tag">${escapeHtml(t.op)}</span>` : ''}
+          <span class="ticket-op-status status-${escapeHtml(t.status.replace('_', '-'))}">● ${escapeHtml(t.status.replace('_', ' '))}</span>
+          <span class="ticket-op-arrow">↗</span>
+        </div>
+        <div class="ticket-op-title">${escapeHtml(t.title)}</div>
+        ${t.description ? `<div class="ticket-op-desc">${escapeHtml(t.description)}</div>` : ''}
+        ${t.dependsOn.length || t.yields ? `
+          <div class="ticket-op-meta">
+            ${t.dependsOn.length ? `<span class="ticket-op-dep">depends: ${escapeHtml(t.dependsOn.join(', '))}</span>` : ''}
+            ${t.yields ? `<span class="ticket-op-yield">yields: ${escapeHtml(t.yields)}</span>` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `).join('');
+
+    return `
+      <div class="ticket-ops-block">
+        <div class="ticket-ops-head">
+          <span class="ticket-ops-title">📋 Proposed Tickets</span>
+          <span class="ticket-ops-count">${list.length}</span>
+          <span class="ticket-ops-hint">Click to view details</span>
+        </div>
+        <div class="ticket-ops-list">${cardsHtml}</div>
+      </div>
+    `;
+  } catch {
+    return null;
+  }
+}
+
+window.openTicketDetailModal = function(elem) {
+  try {
+    const raw = elem.dataset.ticket;
+    if (!raw) return;
+    const t = JSON.parse(raw);
+    const existing = document.getElementById("ticket-detail-popup");
+    if (existing) existing.remove();
+
+    const div = document.createElement("div");
+    div.id = "ticket-detail-popup";
+    div.className = "ticket-detail-overlay";
+    div.innerHTML = `
+      <div class="ticket-detail-backdrop" onclick="document.getElementById('ticket-detail-popup').remove()"></div>
+      <div class="ticket-detail-panel" role="dialog">
+        <div class="ticket-detail-header">
+          <div class="ticket-detail-badge">${escapeHtml(t.id)}</div>
+          <strong>Ticket Details</strong>
+          <button type="button" class="ghost ticket-detail-close" onclick="document.getElementById('ticket-detail-popup').remove()">✕</button>
+        </div>
+        <div class="ticket-detail-body">
+          <h3 class="ticket-detail-title">${escapeHtml(t.title)}</h3>
+          <div class="ticket-detail-tags">
+            <span class="ticket-tag">Status: <strong>${escapeHtml(t.status.toUpperCase())}</strong></span>
+            <span class="ticket-tag">Op: <strong>${escapeHtml(t.op.toUpperCase())}</strong></span>
+          </div>
+          ${t.description ? `
+            <div class="ticket-detail-section">
+              <label>DESCRIPTION</label>
+              <div class="ticket-detail-desc-box">${escapeHtml(t.description)}</div>
+            </div>
+          ` : ''}
+          ${t.dependsOn.length ? `
+            <div class="ticket-detail-section">
+              <label>DEPENDENCIES</label>
+              <div class="ticket-detail-chips">
+                ${t.dependsOn.map(d => `<span class="ticket-chip">${escapeHtml(d)}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+          ${t.yields ? `
+            <div class="ticket-detail-section">
+              <label>YIELDS</label>
+              <div class="ticket-detail-desc-box">${escapeHtml(t.yields)}</div>
+            </div>
+          ` : ''}
+          ${t.activity ? `
+            <div class="ticket-detail-section">
+              <label>ACTIVITY</label>
+              <div class="ticket-detail-desc-box">${escapeHtml(t.activity)}</div>
+            </div>
+          ` : ''}
+        </div>
+        <div class="ticket-detail-footer">
+          <button type="button" class="primary" onclick="document.getElementById('ticket-detail-popup').remove()">Done</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+  } catch (err) {
+    console.error("Failed to open ticket details", err);
+  }
+};
+
 function renderMarkdown(src) {
   const text = normalizeMarkdownSource(src);
   if (!text.trim()) return "";
 
   const fences = [];
   let work = text.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const ticketHtml = tryRenderTicketOps(code);
+    if (ticketHtml) {
+      const i = fences.length;
+      fences.push(ticketHtml);
+      return `\u0000FENCE${i}\u0000`;
+    }
     const i = fences.length;
     fences.push(
       `<pre><code class="language-${escapeHtml(lang || "text")}">${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`,
@@ -246,6 +383,12 @@ function renderMarkdown(src) {
   });
 
   work = work.replace(/(^|\n)(\{[\s\S]{20,}\})(?=\n|$)/g, (m, pre, json) => {
+    const ticketHtml = tryRenderTicketOps(json);
+    if (ticketHtml) {
+      const i = fences.length;
+      fences.push(ticketHtml);
+      return `${pre}\u0000FENCE${i}\u0000`;
+    }
     try {
       JSON.parse(json);
       const i = fences.length;
