@@ -47,9 +47,9 @@ dependencies:
   injectable: ^3.0.0
   path: ^1.9.1
   google_fonts: ^8.2.1
-  # 3.x: win32 pin compatible with flutter_secure_storage 11 (file_picker 8+ needs win32 ^5).
-  # getDirectoryPath() has no dialogTitle on 3.x; OS default title is used.
-  file_picker: ^3.0.4
+  # Official desktop/macOS NSOpenPanel. file_picker 3.x shipped no macOS plugin,
+  # so the folder icon invoked a missing method channel and appeared to do nothing.
+  file_selector: ^1.0.3
   desktop_drop: ^0.7.1
   window_manager: ^0.5.2
   flutter_markdown_plus: ^1.0.12

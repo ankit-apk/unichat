@@ -269,6 +269,25 @@ class _HomePageState extends State<HomePage> {
     ).showSnackBar(SnackBar(content: Text('Project folder: $path')));
   }
 
+  Future<String?> _browseProjectFolder() async {
+    final cubit = context.read<SettingsCubit>();
+    final path = await cubit.browseProjectFolder();
+    if (!mounted) return path;
+    if (path != null && path.trim().isNotEmpty) {
+      await context.read<GitCubit>().load(path);
+      if (!mounted) return path;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Project folder: $path')));
+      return path;
+    }
+    final err = cubit.state.error;
+    if (err != null && err.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+    return path;
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocListener<PermissionCubit, PermissionUiState>(
@@ -288,30 +307,31 @@ class _HomePageState extends State<HomePage> {
             if (!_rightOpen) setState(() => _rightOpen = true);
           },
           child: Row(
-          children: [
-            _LeftRail(
-              search: _search,
-              query: _query,
-              projectOpen: _projectOpen,
-              onQuery: (q) => setState(() => _query = q.toLowerCase()),
-              onToggleProject: () =>
-                  setState(() => _projectOpen = !_projectOpen),
-              onNewChat: _newChat,
-              onSettings: () => context.push('/settings'),
-              onFolderDropped: _onFolderDropped,
-            ),
-            Expanded(
-              child: _CenterStage(
-                rightOpen: _rightOpen,
-                onToggleRight: () {
-                  setState(() => _rightOpen = !_rightOpen);
-                },
+            children: [
+              _LeftRail(
+                search: _search,
+                query: _query,
+                projectOpen: _projectOpen,
+                onQuery: (q) => setState(() => _query = q.toLowerCase()),
+                onToggleProject: () =>
+                    setState(() => _projectOpen = !_projectOpen),
+                onNewChat: _newChat,
+                onSettings: () => context.push('/settings'),
                 onFolderDropped: _onFolderDropped,
+                onBrowse: _browseProjectFolder,
               ),
-            ),
-            if (_rightOpen) const _RightRail(),
-          ],
-        ),
+              Expanded(
+                child: _CenterStage(
+                  rightOpen: _rightOpen,
+                  onToggleRight: () {
+                    setState(() => _rightOpen = !_rightOpen);
+                  },
+                  onFolderDropped: _onFolderDropped,
+                ),
+              ),
+              if (_rightOpen) const _RightRail(),
+            ],
+          ),
         ),
       ),
     );
@@ -330,6 +350,7 @@ class _LeftRail extends StatelessWidget {
     required this.onNewChat,
     required this.onSettings,
     required this.onFolderDropped,
+    required this.onBrowse,
   });
 
   final TextEditingController search;
@@ -340,6 +361,7 @@ class _LeftRail extends StatelessWidget {
   final VoidCallback onNewChat;
   final VoidCallback onSettings;
   final ValueChanged<String> onFolderDropped;
+  final Future<String?> Function() onBrowse;
 
   @override
   Widget build(BuildContext context) {
@@ -406,8 +428,7 @@ class _LeftRail extends StatelessWidget {
                 projectOpen: projectOpen,
                 recentProjects: settingsState.recentProjects,
                 onToggle: onToggleProject,
-                onBrowse: () =>
-                    context.read<SettingsCubit>().browseProjectFolder(),
+                onBrowse: onBrowse,
                 onSelectRecent: (path) =>
                     context.read<SettingsCubit>().applyProjectFolder(path),
                 onFolderDropped: onFolderDropped,
@@ -678,131 +699,137 @@ class _ProjectCardState extends State<_ProjectCard> {
             ? context.uni.accent.withValues(alpha: 0.12)
             : context.uni.panel,
         borderRadius: BorderRadius.circular(UniPalette.radius),
-        child: InkWell(
-          onTap: widget.onToggle,
-          borderRadius: BorderRadius.circular(UniPalette.radius),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(UniPalette.radius),
-              border: Border.all(
-                color: _dragging ? context.uni.accent : context.uni.border,
-              ),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(UniPalette.radius),
+            border: Border.all(
+              color: _dragging ? context.uni.accent : context.uni.border,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: context.uni.accent.withValues(alpha: 0.25),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        widget.projectName.isNotEmpty
-                            ? widget.projectName[0].toUpperCase()
-                            : 'S',
-                        style: GoogleFonts.outfit(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: context.uni.accent,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: widget.onToggle,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Row(
                         children: [
-                          Text(
-                            widget.projectName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.outfit(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: context.uni.text,
+                          Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: context.uni.accent.withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              widget.projectName.isNotEmpty
+                                  ? widget.projectName[0].toUpperCase()
+                                  : 'S',
+                              style: GoogleFonts.outfit(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                color: context.uni.accent,
+                              ),
                             ),
                           ),
-                          Text(
-                            _dragging
-                                ? 'Drop folder to set project'
-                                : widget.folder.isEmpty
-                                ? 'Browse, drop, or pick recent'
-                                : 'Protected · click to change',
-                            style: GoogleFonts.outfit(
-                              fontSize: 11,
-                              color: context.uni.muted,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.projectName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: context.uni.text,
+                                  ),
+                                ),
+                                Text(
+                                  _dragging
+                                      ? 'Drop folder to set project'
+                                      : widget.folder.isEmpty
+                                      ? 'Browse, drop, or pick recent'
+                                      : 'Protected · folder icon to change',
+                                  style: GoogleFonts.outfit(
+                                    fontSize: 11,
+                                    color: context.uni.muted,
+                                  ),
+                                ),
+                              ],
                             ),
+                          ),
+                          Icon(
+                            widget.projectOpen
+                                ? Icons.expand_less
+                                : Icons.expand_more,
+                            size: 16,
+                            color: context.uni.muted,
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Browse project folder',
-                      onPressed: () => widget.onBrowse(),
-                      icon: const Icon(Icons.folder_open, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
+                  ),
+                  IconButton(
+                    tooltip: 'Browse project folder',
+                    onPressed: () => widget.onBrowse(),
+                    icon: const Icon(Icons.folder_open, size: 16),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
                     ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Recent projects',
-                      icon: Icon(
-                        Icons.history,
-                        size: 16,
-                        color: context.uni.muted,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onSelected: (value) {
-                        if (value == '__browse__') {
-                          widget.onBrowse();
-                        } else {
-                          widget.onSelectRecent(value);
-                        }
-                      },
-                      itemBuilder: (context) {
-                        final items = <PopupMenuEntry<String>>[
-                          const PopupMenuItem(
-                            value: '__browse__',
-                            child: Text('Browse…'),
-                          ),
-                        ];
-                        if (widget.recentProjects.isNotEmpty) {
-                          items.add(const PopupMenuDivider());
-                          for (final r in widget.recentProjects) {
-                            items.add(
-                              PopupMenuItem(
-                                value: r,
-                                child: Text(
-                                  p.basename(r),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                        return items;
-                      },
-                    ),
-                    Icon(
-                      widget.projectOpen
-                          ? Icons.expand_less
-                          : Icons.expand_more,
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Recent projects',
+                    icon: Icon(
+                      Icons.history,
                       size: 16,
                       color: context.uni.muted,
                     ),
-                  ],
-                ),
-              ],
-            ),
+                    padding: EdgeInsets.zero,
+                    onSelected: (value) {
+                      if (value == '__browse__') {
+                        widget.onBrowse();
+                      } else {
+                        widget.onSelectRecent(value);
+                      }
+                    },
+                    itemBuilder: (context) {
+                      final items = <PopupMenuEntry<String>>[
+                        const PopupMenuItem(
+                          value: '__browse__',
+                          child: Text('Browse…'),
+                        ),
+                      ];
+                      if (widget.recentProjects.isNotEmpty) {
+                        items.add(const PopupMenuDivider());
+                        for (final r in widget.recentProjects) {
+                          items.add(
+                            PopupMenuItem(
+                              value: r,
+                              child: Text(
+                                p.basename(r),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                      return items;
+                    },
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -1058,7 +1085,8 @@ class _CenterStage extends StatelessWidget {
                           title: 'Get reviewed',
                           confirmLabel: 'Review',
                           agents: agents,
-                          initial: chat.reviewerSelection ?? chat.proposerSelection,
+                          initial:
+                              chat.reviewerSelection ?? chat.proposerSelection,
                         );
                         if (picked == null || !context.mounted) return;
                         await chat.reviewResponse(
@@ -1196,9 +1224,7 @@ class _RightRail extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                     tabs: [
-                      Tab(
-                        text: 'Changes ${runState.changeCount}',
-                      ),
+                      Tab(text: 'Changes ${runState.changeCount}'),
                       const Tab(text: 'Status'),
                     ],
                   ),
@@ -1383,7 +1409,9 @@ class _EmptyStateState extends State<_EmptyState> {
                     ),
                     decoration: BoxDecoration(
                       color: uni.panelSoft,
-                      borderRadius: BorderRadius.circular(UniPalette.radiusPill),
+                      borderRadius: BorderRadius.circular(
+                        UniPalette.radiusPill,
+                      ),
                       border: Border.all(color: uni.border),
                     ),
                     child: Row(
@@ -1426,7 +1454,12 @@ class _EmptyStateState extends State<_EmptyState> {
                               UniPalette.radiusLg,
                             ),
                             child: Container(
-                              padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                14,
+                                14,
+                                12,
+                              ),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(
                                   UniPalette.radiusLg,
@@ -1492,15 +1525,15 @@ List<_SeatOption> _seatOptions(List<AgentProfileEntity> agents) {
     if (configured != null &&
         configured.isNotEmpty &&
         !models.any((model) => model.id == configured)) {
-      models.insert(0, AgentModelChoiceEntity(id: configured, name: configured));
+      models.insert(
+        0,
+        AgentModelChoiceEntity(id: configured, name: configured),
+      );
     }
     if (models.isEmpty) {
       out.add(
         _SeatOption(
-          selection: AgentSelectionEntity(
-            agentId: agent.id,
-            model: configured,
-          ),
+          selection: AgentSelectionEntity(agentId: agent.id, model: configured),
           label: configured == null || configured.isEmpty
               ? agent.name
               : '${agent.name} · $configured',
@@ -1512,7 +1545,8 @@ List<_SeatOption> _seatOptions(List<AgentProfileEntity> agents) {
       out.add(
         _SeatOption(
           selection: AgentSelectionEntity(agentId: agent.id, model: model.id),
-          label: '${agent.name} · ${model.name.isEmpty ? model.id : model.name}',
+          label:
+              '${agent.name} · ${model.name.isEmpty ? model.id : model.name}',
         ),
       );
     }
@@ -1603,11 +1637,15 @@ Future<(AgentSelectionEntity, AgentSelectionEntity)?> pickExecuteSeats(
               decoration: const InputDecoration(labelText: 'Executor'),
               items: [
                 for (final option in options)
-                  DropdownMenuItem(value: option.key, child: Text(option.label)),
+                  DropdownMenuItem(
+                    value: option.key,
+                    child: Text(option.label),
+                  ),
               ],
               onChanged: (value) {
-                currentExecutor =
-                    options.where((item) => item.key == value).firstOrNull;
+                currentExecutor = options
+                    .where((item) => item.key == value)
+                    .firstOrNull;
               },
             ),
             const SizedBox(height: 12),
@@ -1616,11 +1654,15 @@ Future<(AgentSelectionEntity, AgentSelectionEntity)?> pickExecuteSeats(
               decoration: const InputDecoration(labelText: 'Concrete reviewer'),
               items: [
                 for (final option in options)
-                  DropdownMenuItem(value: option.key, child: Text(option.label)),
+                  DropdownMenuItem(
+                    value: option.key,
+                    child: Text(option.label),
+                  ),
               ],
               onChanged: (value) {
-                currentReviewer =
-                    options.where((item) => item.key == value).firstOrNull;
+                currentReviewer = options
+                    .where((item) => item.key == value)
+                    .firstOrNull;
               },
             ),
           ],
