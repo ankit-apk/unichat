@@ -275,6 +275,45 @@ program
   });
 
 program
+  .command("factory-split")
+  .description(
+    "Prepare two blind builder isolations for the factory split (no agents, no apply)",
+  )
+  .requiredOption("--folder <path>", "Imported project folder")
+  .option("--mode <mode>", "include_local | from_head", "include_local")
+  .action(async (opts: { folder: string; mode: string }) => {
+    const { createBlindBuilderIsolations, FACTORY_MAX_REVIEW_ROUNDS } =
+      await import("./orchestrator/factory_split.js");
+    const dataRoot = getDataRoot(program.opts().data);
+    const dest = path.resolve(opts.folder);
+    const mode = opts.mode === "from_head" ? "from_head" : "include_local";
+    const workA = path.join(dataRoot, "factory", `a-${uuid()}`);
+    const workB = path.join(dataRoot, "factory", `b-${uuid()}`);
+    await mkdir(workA, { recursive: true });
+    await mkdir(workB, { recursive: true });
+    const dual = await createBlindBuilderIsolations({
+      destinationRoot: dest,
+      mode,
+      workDirA: workA,
+      workDirB: workB,
+    });
+    console.log(
+      JSON.stringify(
+        {
+          maxReviewRounds: FACTORY_MAX_REVIEW_ROUNDS,
+          builders: 2,
+          reviewers: 2,
+          apply: "manual",
+          isolationA: dual.builderA.isolationPath,
+          isolationB: dual.builderB.isolationPath,
+        },
+        null,
+        2,
+      ),
+    );
+  });
+
+program
   .command("reliability")
   .description("Run offline reliability pack (no live agents)")
   .action(() => {

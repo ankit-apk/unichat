@@ -3,6 +3,11 @@ node_modules/
 dist/
 coverage/
 .turbo/
+.stryker-tmp/
+reports/
+playwright-report/
+test-results/
+.unichat-playwright/
 
 # Local data & databases
 .unichat/
