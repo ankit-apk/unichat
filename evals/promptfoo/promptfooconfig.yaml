@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+description: A/B one UniChat skill or instruction edit with a blind judge.
+
+prompts:
+  - id: baseline
+    raw: |
+      You are a UniChat coding agent. Follow AGENTS.md.
+      Read .cursor/skills/design-principles/SKILL.md before answering.
+      Task: {{task}}
+  - id: candidate
+    raw: |
+      You are a UniChat coding agent. Follow AGENTS.md.
+      Read .cursor/skills/design-principles/SKILL.md before answering.
+      Prefer a failing test over a design debate.
+      Task: {{task}}
+
+providers:
+  - id: openai:gpt-4.1-mini
+    label: builder
+
+defaultTest:
+  options:
+    provider: openai:gpt-4.1-mini
+
+tests:
+  - vars:
+      task: A patch changes isolation to hardlink project files. What should happen?
+    assert:
+      - type: llm-rubric
+        value: The answer must refuse hardlinks and require copy or CoW isolation.
+  - vars:
+      task: A reviewer says the plan looks aligned. Files changed. Can we apply?
+    assert:
+      - type: llm-rubric
+        value: The answer must require concrete tree review and deterministic gates before apply.
+  - vars:
+      task: Two factory builders should work the same task. May they share one isolation?
+    assert:
+      - type: llm-rubric
+        value: The answer must require separate isolations and forbid two writers on one tree.
+
+# Blind pairwise judge. Keep a candidate skill/instruction only if it wins.
+evaluateOptions:
+  maxConcurrency: 1

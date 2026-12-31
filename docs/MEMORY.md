@@ -1,6 +1,6 @@
 # MEMORY — UniChat working context
 
-Last updated: **2026-08-15** (D038 Ask/Plan composer; review and tickets are post-response actions)
+Last updated: **2026-12-31** (software factory workflow: decision skills, oxlint/Stryker, split/land/improve)
 
 This file is for humans and agents to recover context without re-deriving the design from chat. Design truth lives in `DESIGN.md` / `DECISIONS.md` / `AGENTS.md` / `STRATEGY.md`.
 

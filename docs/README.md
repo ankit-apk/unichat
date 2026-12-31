@@ -18,6 +18,9 @@ Canonical product and engineering docs for UniChat. Start with [`../AGENTS.md`](
 | [STABILIZATION.md](STABILIZATION.md) | Product stabilization: auth, sandbox, recovery, E2E contracts |
 | [WISHLIST.md](WISHLIST.md) | Product wishlist (personas + workflows shipped; residual polish) |
 | [OPEN_SOURCE.md](OPEN_SOURCE.md) | OSS hygiene scan, publish notes, residual risks |
+| [FACTORY.md](FACTORY.md) | Software factory: decide, enforce, split, land, improve |
+| [FACTORY_DAILY.md](FACTORY_DAILY.md) | Daily improve loop |
+| [USER_FLOWS.md](USER_FLOWS.md) | UI verification map |
 
 Also at repo root: [COMPAT.md](../COMPAT.md), [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [CHANGELOG.md](../CHANGELOG.md), [LICENSE](../LICENSE).
 

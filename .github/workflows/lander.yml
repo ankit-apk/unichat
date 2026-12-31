@@ -1,0 +1,54 @@
+name: Lander
+
+# Single writer path for main. Dry-run unless LANDER_APPLY is set.
+# Do not grant this workflow contents:write until branch protection
+# allows only this Lander to update main. See docs/FACTORY.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Push the green batch to main (requires branch protection)"
+        type: boolean
+        default: false
+      prs:
+        description: "Optional comma-separated PR numbers (max 3 used)"
+        type: string
+        default: ""
+  schedule:
+    - cron: "0 6 * * *"
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Configure git
+        run: |
+          git config user.name "unichat-lander"
+          git config user.email "lander@users.noreply.github.com"
+
+      - name: Run Lander
+        env:
+          LANDER_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply && '1' || '0' }}
+          LANDER_PRS: ${{ github.event_name == 'workflow_dispatch' && inputs.prs || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/lander.mjs

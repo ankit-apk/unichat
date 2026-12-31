@@ -38,10 +38,17 @@
     "start": "node dist/cli.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:invariants": "vitest run src/invariants/source_rules.test.ts src/orchestrator/factory_split.test.ts src/orchestrator/gates.test.ts src/workspace/isolation.test.ts",
+    "test:ui": "playwright test",
+    "test:mutation": "stryker run",
+    "lint": "oxlint -c .oxlintrc.json src scripts e2e playwright.config.ts vitest.config.ts",
     "probe:matrix": "tsx src/cli.ts probe-matrix",
     "smoke": "bash scripts/live-smoke.sh",
     "reliability": "tsx src/cli.ts reliability",
     "typecheck": "tsc --noEmit",
+    "factory:planted-bugs": "node scripts/planted-bugs.mjs",
+    "factory:lander": "node scripts/lander.mjs",
+    "eval:skills": "promptfoo eval -c evals/promptfoo/promptfooconfig.yaml",
     "ui:dev": "tsx src/cli.ts serve --dev",
     "ui:flutter": "cd apps/unichat_desktop && flutter run -d chrome --web-port 8888"
   },
@@ -59,10 +66,15 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@stryker-mutator/core": "^10.3.0",
+    "@stryker-mutator/vitest-runner": "^10.3.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/express": "^5.0.1",
     "@types/node": "^22.14.0",
     "@types/ws": "^8.18.1",
+    "oxlint": "^1.100.0",
+    "promptfoo": "^0.128.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.1.1"

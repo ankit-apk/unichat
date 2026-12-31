@@ -4,7 +4,7 @@ Thanks for helping improve UniChat. This project orchestrates multi-agent coding
 
 ## Before you start
 
-1. Read **[AGENTS.md](AGENTS.md)** — hard invariants (isolation, patch bundles, journaled apply, gates, replay).
+1. Read **[AGENTS.md](AGENTS.md)** and the DRAFT decision skills under `.cursor/skills/`. Mechanical invariants are enforced by `npm run lint`, `npm run typecheck`, `npm test`, and `npm run test:invariants`.
 2. Skim **[docs/DESIGN.md](docs/DESIGN.md)** for the full model.
 3. Check **[docs/DECISIONS.md](docs/DECISIONS.md)** so you do not reintroduce rejected approaches.
 4. Use **[docs/AGENTIC_PLAN.md](docs/AGENTIC_PLAN.md)** and **[docs/WISHLIST.md](docs/WISHLIST.md)** for planned work.
@@ -45,9 +45,11 @@ Data lives under `~/.unichat` by default (`UNICHAT_DATA` or `--data` to override
 ## Tests
 
 ```bash
-npm test          # vitest, offline unit + contract tests
-npm run typecheck # tsc --noEmit
-npm run build     # tsc + copy UI assets
+npm test              # vitest, offline unit + contract tests
+npm run typecheck     # tsc --noEmit
+npm run lint          # oxlint
+npm run test:invariants
+npm run build         # tsc + copy UI assets
 ```
 
 Offline tests cover isolation, patch bundles, journaled apply, gates, auth, and run contracts **without** calling live models. Live smoke (`probe` / `chat`) needs local Grok/Codex auth and is optional for most PRs.
